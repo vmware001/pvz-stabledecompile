@@ -49,6 +49,10 @@
 #include "SexyAppFramework/Dialog.h"
 #include "SexyAppFramework/resource.h"
 
+#ifdef __ANDROID__
+#include "SexyAppFramework/platform/android/AndroidAudio.h"
+#endif
+
 #include "Lawn/SeedPacket.h"
 
 #include "Sexy.TodLib/Definition.h"
@@ -995,6 +999,16 @@ bool LawnApp::UpdateAppStep(bool* updated)
 					RehupFocus();
 					break;
 #ifdef __ANDROID__
+				case SDL_EVENT_WILL_ENTER_BACKGROUND:
+					// Home / app switch: freeze music + SFX exactly where they
+					// are.  Resume() on the matching foreground event continues
+					// them (music order is preserved, unlike Stop/Play).
+					Sexy::AndroidAudio::Suspend();
+					break;
+				case SDL_EVENT_WILL_ENTER_FOREGROUND:
+				case SDL_EVENT_DID_ENTER_FOREGROUND:
+					Sexy::AndroidAudio::Resume();
+					break;
 				case SDL_EVENT_DID_ENTER_BACKGROUND:
 					// The OS can kill a backgrounded process at any time; write the
 					// current level so "continue" works after Home / app switch.
@@ -2718,6 +2732,32 @@ void LawnApp::Init()
 	mTimer.Start();
 
 	SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO);
+#ifdef __ANDROID__
+	// Android: SDL's app-lifecycle events are pushed from the Java onPause /
+	// onResume callbacks.  SDL blocks the native thread inside onPause when
+	// SDL_HINT_ANDROID_BLOCK_ON_PAUSE is enabled (default), so an event watch
+	// is the only place where the background pause can still act *before* the
+	// app is frozen/suspended: pause the mixer tracks right there and resume
+	// them on WILL_ENTER_FOREGROUND.  (The event loop below repeats it as a
+	// harmless no-op fallback.)
+	SDL_AddEventWatch([](void*, SDL_Event* theEvent) -> bool
+		{
+			switch (theEvent->type)
+			{
+			case SDL_EVENT_WILL_ENTER_BACKGROUND:
+			case SDL_EVENT_DID_ENTER_BACKGROUND:
+				Sexy::AndroidAudio::Suspend();
+				break;
+			case SDL_EVENT_WILL_ENTER_FOREGROUND:
+			case SDL_EVENT_DID_ENTER_FOREGROUND:
+				Sexy::AndroidAudio::Resume();
+				break;
+			default:
+				break;
+			}
+			return true; // keep the event in the queue
+		}, nullptr);
+#endif
 	TTF_Init();
 	HINSTANCE hInstance = GetModuleHandle(NULL);
 	mSDLPointerCursor = CreateCursorFromResource(hInstance, IDC_CURSOR1, 0, 0);

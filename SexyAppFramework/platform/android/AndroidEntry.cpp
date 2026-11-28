@@ -117,8 +117,10 @@ int main(int argc, char** argv)
 
     PVZ_LOGI("creating LawnApp");
     gLawnApp = new LawnApp();
-    // M1 ships silent audio: no BASS/DirectSound/PortAudio backend on Android.
-    gLawnApp->mNoSoundNeeded = true;
+    // M3.5: real audio (SDL3_mixer sound manager + BASS-compatible libopenmpt
+    // music engine).  Keep mWantFMod false so the Windows FMod backend is not
+    // selected; AndroidCreateSoundManager/patform audio handle the rest.
+    gLawnApp->mNoSoundNeeded = false;
     gLawnApp->mWantFMod = false;
     gLawnApp->mChangeDirTo = _S(".");
     AndroidDebug::LogToolkitOverlayState();

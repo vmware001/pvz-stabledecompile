@@ -8,6 +8,14 @@
 #include "../../SexyAppFramework/BassLoader.h"
 #include "../../SexyAppFramework/BassMusicInterface.h"
 
+#ifdef __ANDROID__
+#include "../../SexyAppFramework/platform/android/AndroidAudio.h"
+// logcat evidence for the Android port (see ANDROID-PORT-AUDIO.md)
+#define PVZ_MUSIC_LOG(...) ::Sexy::AndroidAudio::LogInfo(__VA_ARGS__)
+#else
+#define PVZ_MUSIC_LOG(...) ((void)0)
+#endif
+
 using namespace Sexy;
 
 //0x45A260
@@ -184,12 +192,14 @@ void Music::LoadSong(MusicFile theMusicFile, const std::string& theFileName)
 	if (!TodLoadMusic(theMusicFile, theFileName))
 	{
 		TodTrace("music failed to load\n");
+		PVZ_MUSIC_LOG("music: song '%s' FAILED to load (file=%d)", theFileName.c_str(), (int)theMusicFile);
 		mMusicDisabled = true;
 	}
 	else
 	{
 		gBass->BASS_ChannelSetAttribute(GetBassMusicHandle(theMusicFile), BASS_ATTRIB_MUSIC_PSCALER, 4);
 		TodHesitationTrace("song '%s'", theFileName.c_str());
+		PVZ_MUSIC_LOG("music: song '%s' loaded (file=%d)", theFileName.c_str(), (int)theMusicFile);
 	}
 }
 
@@ -251,6 +261,7 @@ void Music::MusicLoadCreditsSong()
 //0x45ABB0
 void Music::StopAllMusic()
 {
+	PVZ_MUSIC_LOG("music: StopAllMusic tune=%d", (int)mCurMusicTune);
 	if (mMusicInterface != nullptr)
 	{
 		if (mCurMusicFileMain != MusicFile::MUSIC_FILE_NONE)
@@ -496,6 +507,10 @@ void Music::PlayMusic(MusicTune theMusicTune, int theOffset, int theDrumsOffset)
 		gBass->BASS_ChannelGetAttribute(aHMusic, BASS_ATTRIB_MUSIC_BPM, &mBaseBPM);
 		gBass->BASS_ChannelGetAttribute(aHMusic, BASS_ATTRIB_MUSIC_SPEED, &mBaseModSpeed);
 	}
+
+	PVZ_MUSIC_LOG("music: play tune=%d offset=0x%x drumsOffset=0x%x (files main=%d drums=%d hihats=%d)",
+		(int)theMusicTune, theOffset, theDrumsOffset,
+		(int)mCurMusicFileMain, (int)mCurMusicFileDrums, (int)mCurMusicFileHihats);
 }
 
 unsigned long Music::GetMusicOrder(MusicFile theMusicFile)
@@ -839,6 +854,7 @@ void Music::StartGameMusic()
 //0x45B930
 void Music::GameMusicPause(bool thePause)
 {
+	PVZ_MUSIC_LOG("music: GameMusicPause(%s) tune=%d", thePause ? "true" : "false", (int)mCurMusicTune);
 	if (thePause)
 	{
 		if (!mPaused && mCurMusicTune != MusicTune::MUSIC_TUNE_NONE && mMusicInterface != NULL)
