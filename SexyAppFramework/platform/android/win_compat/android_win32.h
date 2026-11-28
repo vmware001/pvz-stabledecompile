@@ -454,9 +454,9 @@ inline LONG InterlockedExchange(volatile LONG* p, LONG v) { return __sync_lock_t
 inline LONG InterlockedCompareExchange(volatile LONG* p, LONG x, LONG c) { return __sync_val_compare_and_swap(p, c, x); }
 inline LONG InterlockedExchangeAdd(volatile LONG* p, LONG v) { return __sync_fetch_and_add(p, v); }
 inline PVOID InterlockedExchangePointer(PVOID volatile* p, PVOID v) { return __sync_lock_test_and_set(p, v); }
-inline long _InterlockedIncrement(long* p) { return InterlockedIncrement(p); }
-inline long _InterlockedDecrement(long* p) { return InterlockedDecrement(p); }
-inline long _InterlockedExchange(long* p, long v) { return InterlockedExchange(p, v); }
+inline long _InterlockedIncrement(long* p) { return InterlockedIncrement(reinterpret_cast<volatile LONG*>(p)); }
+inline long _InterlockedDecrement(long* p) { return InterlockedDecrement(reinterpret_cast<volatile LONG*>(p)); }
+inline long _InterlockedExchange(long* p, long v) { return InterlockedExchange(reinterpret_cast<volatile LONG*>(p), static_cast<LONG>(v)); }
 #endif
 
 // critical sections / event ownership (implemented in PortableWin32.cpp)

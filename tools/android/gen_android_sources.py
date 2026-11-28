@@ -44,7 +44,7 @@ UNITY_MEMBERS = {
         "SexyAppFramework/Graphics.cpp",
         "SexyAppFramework/Image.cpp",
         "SexyAppFramework/ImageFont.cpp",
-        "SexyAppFramework/ImageLib/ImageLib.cpp",
+        "include/ImageLib/ImageLib.cpp",
         "SexyAppFramework/MemoryImage.cpp",
         "SexyAppFramework/NativeDisplay.cpp",
         "SexyAppFramework/Quantize.cpp",
@@ -94,10 +94,11 @@ def keep_list():
             r"<ExcludedFromBuild\s+Condition=\"[^\"]*" + re.escape(CONFIG) + r"[^\"]*\">\s*true", body)
         if excluded:
             continue
-        p = inc.replace("\\", "/")
+        # vcxproj lives in SexyAppFramework/, so resolve relative to that directory.
+        p = os.path.normpath(os.path.join("SexyAppFramework", inc.replace("\\", "/"))).replace("\\", "/")
         while p.startswith("../"):
             p = p[3:]
-        kept.append(os.path.normpath(p).replace("\\", "/"))
+        kept.append(p)
     return sorted(set(kept))
 
 
