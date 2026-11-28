@@ -32,7 +32,9 @@
 #include "Widget/AchievementsScreen.h"
 #include "../Sexy.TodLib/Definition.h"
 
-#include <immintrin.h> 
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86_FP)
+#include <immintrin.h>
+#endif 
 
 #include "ZenGarden.h"
 

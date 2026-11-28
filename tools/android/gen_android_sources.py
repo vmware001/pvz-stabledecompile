@@ -76,6 +76,7 @@ UNITY_MEMBERS = {
 # Android platform layer (new files, not part of the Windows build).
 ANDROID_PLATFORM = [
     "SexyAppFramework/platform/android/AndroidEntry.cpp",
+    "SexyAppFramework/platform/android/AndroidDebug.cpp",
     "SexyAppFramework/platform/android/PortableWin32.cpp",
     "SexyAppFramework/platform/android/PortableAudio.cpp",
     "SexyAppFramework/platform/android/DDInterface_portable.cpp",

@@ -370,6 +370,10 @@ SDL_Cursor* LawnApp::mSDLNoCursor = nullptr;
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
+#include "SexyAppFramework/ToolkitOverlay.h"
+#ifdef __ANDROID__
+#include "SexyAppFramework/platform/android/AndroidDebug.h"
+#endif
 
 #ifndef __ANDROID__
 extern "C" {
@@ -764,6 +768,11 @@ void LawnApp::MakeWindow()
 bool LawnApp::DrawDirtyStuff()
 {
 	if (mIsPlayingVideo) return true;
+#if _HAS_TOOLKIT_OVERLAY
+	// 游戏内悬浮窗修改器(触摸友好, Android 也复用同一套代码). 粒子编辑器自己管理 ImGui 帧.
+	if (!(IsParticleEditor() && mParticleScreen != nullptr))
+		PvzToolkitOverlay::Frame();
+#endif
 #ifndef __ANDROID__
 	if (IsParticleEditor() && mParticleScreen) mParticleScreen->ImGuiDraw();
 #endif
@@ -780,6 +789,10 @@ void LawnApp::Redraw(Rect* theClipRect)
 	{
 		ImGui_ImplSDLRenderer3_RenderDrawData(drawData, mSDLRenderer);
 	}
+#ifdef __ANDROID__
+	// Debug aid: file-triggered framebuffer screenshot (no F10 key on phones).
+	AndroidDebug::MaybeSaveScreenshot(mSDLRenderer);
+#endif
 	SDL_RenderPresent(mSDLRenderer);
 }
 
@@ -835,12 +848,44 @@ bool LawnApp::UpdateAppStep(bool* updated)
 		SDL_Event event;
 		while (SDL_PollEvent(&event))
 		{
-			ImGui_ImplSDL3_ProcessEvent(&event);
 			ImGuiIO& io = ImGui::GetIO();
 			bool imguiWantsMouse = io.WantCaptureMouse;
 			bool imguiWantsKeyboard = io.WantCaptureKeyboard;
 			
 			SDL_ConvertEventToRenderCoordinates(mSDLRenderer, &event);
+
+#ifdef __ANDROID__
+			// Touch has no hover: ImGui's WantCaptureMouse reflects the previous
+			// frame's mouse position, which both let game clicks through and
+			// blocked game clicks after using the overlay.  Hit-test the overlay
+			// against this event's logical position instead.
+			float aEventX = 0.0f, aEventY = 0.0f;
+			if (event.type == SDL_EVENT_MOUSE_MOTION)
+			{
+				aEventX = event.motion.x;
+				aEventY = event.motion.y;
+			}
+			else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP)
+			{
+				aEventX = event.button.x;
+				aEventY = event.button.y;
+			}
+			const bool aImGuiWantsMouse =
+				_HAS_TOOLKIT_OVERLAY && PvzToolkitOverlay::WantsMouseAt(aEventX, aEventY);
+#define PVZ_IMGUI_WANTS_MOUSE aImGuiWantsMouse
+#else
+#define PVZ_IMGUI_WANTS_MOUSE imguiWantsMouse
+#endif
+
+			// Android touch produces BOTH finger events and synthesized mouse
+			// events.  ImGui's SDL3 backend handles both, which made one tap look
+			// like a double click (e.g. the TOOLKIT button toggled twice and the
+			// panel never opened).  Feed ImGui the mouse events only.
+			if (event.type != SDL_EVENT_FINGER_DOWN && event.type != SDL_EVENT_FINGER_UP &&
+				event.type != SDL_EVENT_FINGER_MOTION && event.type != SDL_EVENT_FINGER_CANCELED)
+			{
+				ImGui_ImplSDL3_ProcessEvent(&event);
+			}
 
 			if (IsScreenSaver()) {
 				switch (event.type)
@@ -871,7 +916,7 @@ bool LawnApp::UpdateAppStep(bool* updated)
 					Shutdown();
 					break;
 				case SDL_EVENT_MOUSE_BUTTON_DOWN:
-					if ((!gInAssert) && (!mSEHOccured) && !imguiWantsMouse)
+					if ((!gInAssert) && (!mSEHOccured) && !PVZ_IMGUI_WANTS_MOUSE)
 					{
 						int x = event.button.x;
 						int y = event.button.y;
@@ -889,7 +934,7 @@ bool LawnApp::UpdateAppStep(bool* updated)
 					}
 					break;
 				case SDL_EVENT_MOUSE_BUTTON_UP:
-					if ((!gInAssert) && (!mSEHOccured) && !imguiWantsMouse)
+					if ((!gInAssert) && (!mSEHOccured) && !PVZ_IMGUI_WANTS_MOUSE)
 					{
 						int x = event.button.x;
 						int y = event.button.y;
@@ -907,7 +952,7 @@ bool LawnApp::UpdateAppStep(bool* updated)
 					}
 					break;
 				case SDL_EVENT_MOUSE_MOTION:
-					if ((!gInAssert) && (!mSEHOccured) && !imguiWantsMouse)
+					if ((!gInAssert) && (!mSEHOccured) && !PVZ_IMGUI_WANTS_MOUSE)
 					{
 						int x = event.motion.x;
 						int y = event.motion.y;
@@ -1089,6 +1134,7 @@ bool LawnApp::UpdateAppStep(bool* updated)
 			if (updated != NULL)
 				*updated = mUpdateCount != anOldUpdateCnt;
 		}
+#undef PVZ_IMGUI_WANTS_MOUSE
 	}
 
 	mUpdateAppDepth--;

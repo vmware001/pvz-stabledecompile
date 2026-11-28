@@ -22,6 +22,7 @@
 #include "LawnApp.h"
 #include "GameConstants.h"
 #include "Sexy.TodLib/TodStringFile.h"
+#include "AndroidDebug.h"
 
 #define PVZ_LOG_TAG "PvzAndroid"
 #define PVZ_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PVZ_LOG_TAG, __VA_ARGS__)
@@ -110,6 +111,7 @@ int main(int argc, char** argv)
     gLawnApp->mNoSoundNeeded = true;
     gLawnApp->mWantFMod = false;
     gLawnApp->mChangeDirTo = _S(".");
+    AndroidDebug::LogToolkitOverlayState();
     PVZ_LOGI("LawnApp::Init()");
     gLawnApp->Init();
     PVZ_LOGI("LawnApp::Start()");

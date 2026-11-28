@@ -2557,7 +2557,7 @@ void ZombatarWidget::CreateZombatarClothes() {
 		aImage->mBits = new ulong[aBitsCount + 1];
 		aImage->mHasTrans = true;
 		aImage->mHasAlpha = true;
-		memset(aImage->mBits, 0, aBitsCount * sizeof(unsigned long));
+		memset(aImage->mBits, 0, aBitsCount * sizeof(ulong));
 		aImage->mBits[aBitsCount] = Sexy::MEMORYCHECK_ID;
 
 		SDL_Texture* oldRenderTarget = SDL_GetRenderTarget(LawnApp::mSDLRenderer);

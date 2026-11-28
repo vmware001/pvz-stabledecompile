@@ -8,7 +8,9 @@
 #include "Debug.h"
 #include "PerfTimer.h"
 
-#include <immintrin.h> 
+#if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86_FP)
+#include <immintrin.h>
+#endif 
 
 #pragma warning(disable:4005) // macro redefinition
 #pragma warning(disable:4244) // conversion possible loss of data.

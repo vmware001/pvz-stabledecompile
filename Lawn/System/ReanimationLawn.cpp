@@ -260,7 +260,7 @@ MemoryImage* ReanimatorCache::ConvertSDL3ImageToMemoryImage(MemoryImage* theImag
 	aImage->mBits = new ulong[aBitsCount + 1];
 	aImage->mHasTrans = true;
 	aImage->mHasAlpha = true;
-	memset(aImage->mBits, 0, aBitsCount * sizeof(unsigned long));
+	memset(aImage->mBits, 0, aBitsCount * sizeof(ulong));
 	aImage->mBits[aBitsCount] = Sexy::MEMORYCHECK_ID;
 
 	SDL_Texture* oldRenderTarget = SDL_GetRenderTarget(LawnApp::mSDLRenderer);
@@ -879,7 +879,7 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 		aLogical->mHasAlpha = true;
 		ulong* aDst = aLogical->GetBits();
 		for (int y = 0; y < CANVAS; y++)
-			memcpy(aDst + y * CANVAS, aFull->mBits + y * aFull->mWidth, CANVAS * sizeof(unsigned long));
+			memcpy(aDst + y * CANVAS, aFull->mBits + y * aFull->mWidth, CANVAS * sizeof(ulong));
 		delete aFull;
 	}
 

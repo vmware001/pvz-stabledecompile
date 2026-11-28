@@ -1,7 +1,7 @@
 #include "PerfTimer.h"
 #include <map>
 
-#ifdef _WIN64
+#if defined(_WIN64) && !defined(__ANDROID__)
 #include <intrin.h>
 #endif
 
@@ -12,7 +12,12 @@ using namespace Sexy;
 inline int QueryCounters(__int64 *lpPerformanceCount)
 {
 	/* returns TSC only */
-#ifdef _WIN64
+#ifdef __ANDROID__
+	// No portable TSC on Android/ARM; the perf timers only feed debug stats and
+	// PerfTimer::GetCPUSpeed() treats 0 as "unknown".
+	*lpPerformanceCount = 0;
+	return 0;
+#elif defined(_WIN64)
 	*lpPerformanceCount = __rdtsc();
 #else
 	_asm
@@ -30,7 +35,10 @@ inline int QueryCounters(__int64 *lpPerformanceCount)
 ///////////////////////////////////////////////////////////////////////////////
 inline int DeltaCounters(__int64 *lpPerformanceCount)
 {
-#ifdef _WIN64
+#ifdef __ANDROID__
+	*lpPerformanceCount = 0;
+	return 0;
+#elif defined(_WIN64)
 	__int64 currentTSC = __rdtsc();
 	*lpPerformanceCount = currentTSC - *lpPerformanceCount;
 #else
