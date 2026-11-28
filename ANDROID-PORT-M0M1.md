@@ -304,4 +304,5 @@ C:\app\adb.exe -s 127.0.0.1:16384 pull /data/data/io.github.vmware001.pvzgodyt/f
 - `551027b` Android M1: fix source-list generation paths (vcxproj-relative), add wtypes.h …
 - `9ef6180` Android M1: compile and link all 205 units into libmain.so and boot to the PvZ title screen
   （平台层、编译期/LP64/MSVC 修复、链接桩、pak/渲染器/音频/修改器运行期修复）
-- master 合并 + 修改器适配 + 本文件更新见后续提交。
+- `29fd1d1` Merge master (ToolkitOverlay) and finish Android M1: playable on MuMu
+  （合并 `e889dcb`、207 单元素清单、pak/渲染器/音频/Zombatar/修改器/arm64 运行期修复、本文件更新）
