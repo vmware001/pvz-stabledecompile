@@ -1,20 +1,18 @@
 @echo off
 REM ---------------------------------------------------------------------------
-REM Build the PvZ GOTY Android APK (M0/M1 bring-up).
+REM Build the PvZ GOTY Android APK.
 REM
 REM Usage:
-REM   scripts\build_android.bat                     -> fat APK: arm64-v8a + x86_64
-REM   scripts\build_android.bat arm64-v8a           -> real-device APK
-REM   scripts\build_android.bat x86_64              -> MuMu emulator APK
-REM
-REM Mirrors android-port\build-apk.bat (reference PvZ-Portable build):
-REM redirects LOCALAPPDATA/TEMP into the project because the DSH sandbox denies
-REM grandchild processes write access to the real ones (vcpkg registry cache and
-REM clang temp files fail otherwise).
+REM   scripts\build_android.bat                 -> fat APK: arm64-v8a + x86_64
+REM   scripts\build_android.bat arm64-v8a       -> real-device APK
+REM   scripts\build_android.bat x86_64          -> MuMu emulator APK
+REM   scripts\build_android.bat x86_64 m1       -> full game sources (PVZ_ANDROID_M1)
 REM ---------------------------------------------------------------------------
 setlocal EnableExtensions
 
 if "%~1"=="" (set "ABIS=arm64-v8a,x86_64") else (set "ABIS=%~1")
+set "M1_ARG="
+if /i "%~2"=="m1" set "M1_ARG=-PpvzM1"
 
 set "PVZ_ANDROID_HOME=D:\data\code\pvz\android-port"
 set "REPO_ROOT=%~dp0.."
@@ -37,9 +35,9 @@ if not exist "%REPO_ROOT%\android\local.properties" (
     echo sdk.dir=E:\\tools\\android-sdk> "%REPO_ROOT%\android\local.properties"
 )
 
-echo === Building PvZ GOTY Android APK (abis: %ABIS%) ===
+echo === Building PvZ GOTY Android APK (abis: %ABIS% m1: %M1_ARG%) ===
 cd /d "%REPO_ROOT%\android"
-call gradle.bat --no-daemon --console=plain assembleRelease -PabiFilters=%ABIS% %2 %3 %4 %5
+call gradle.bat --no-daemon --console=plain assembleRelease -PabiFilters=%ABIS% %M1_ARG%
 set "RC=%ERRORLEVEL%"
 if not "%RC%"=="0" (
     echo === BUILD FAILED rc=%RC% ===

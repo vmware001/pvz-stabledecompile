@@ -45,6 +45,9 @@ android {
                 } else {
                     args.add("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${android.ndkDirectory}/build/cmake/android.toolchain.cmake")
                 }
+                if (project.hasProperty('pvzM1') || System.getenv('PVZ_ANDROID_M1') == '1') {
+                    args.add('-DPVZ_ANDROID_M1=ON')
+                }
                 if (project.hasProperty('cmakeArgs')) {
                     args.addAll(project.cmakeArgs.split(','))
                 }
