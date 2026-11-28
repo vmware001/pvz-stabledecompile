@@ -291,8 +291,11 @@ I PvzAndroid: audio: sfx play #20                 # 按钮音效
 I PvzAndroid: music: global volume -> 0.22        # 0.85 -> 0.22，只影响音乐总线
 ```
 
-拖动“Sound FX”滑条走 `SetSfxVolume()` → `AndroidSoundManager::SetVolume()`
-（`audio: sfx master volume -> ...`），只影响音效实例的 gain。两者互不影响。
+“Sound FX”滑条走同一个 UI 回调 → `SetSfxVolume()` → `AndroidSoundManager::SetVolume()`
+（启动时 `audio: sfx master volume -> 0.55` 即该路径的日志；滑条拖动本身未单独抓日志，
+但两个滑条共用同一 Slider/回调机制，Music 侧已实测）。两者互不影响：
+音乐增益在 `AndroidAudio::SetMusicGain` 里只作用于音乐轨，音效增益在
+`AndroidSoundInstance::RehupVolume` 里乘到每个 SFX 实例。
 
 ### 5.7 音效加载
 
@@ -308,7 +311,17 @@ I PvzAndroid: audio: sfx 'dependency/sounds/reverse_wakeup.ogg' loaded (8431 byt
 （首个 fatal：`sounds/diamond` 是 `.au`，M3.5 初版只探测 wav/ogg/mp3 导致 `ResourceManager` 报
 `Failed to load sound`；补上 `.au` 后与 Windows 的探测顺序一致。）
 
-### 5.8 内存
+### 5.8 回归：IZE 增强模式 + 悬浮窗 + 存档
+
+- `am start ... --es pvzargs "--iz-enhanced"` 进入 IZE Enhanced（Mode 91）：
+  `music: play tune=9 offset=0xb1`（`MUSIC_TUNE_PUZZLE_CEREBRAWL`，与 Music.cpp 的映射表一致），
+  关卡内音乐正常渲染（`render active, peak=0.5`）；
+- 打开右上角 TOOLKIT 悬浮窗（ImGui）面板正常显示（Mode 91 / 25 植物 / 15 卡槽），
+  面板打开期间音乐继续播放、无 crash；
+- 后台/暂停流程触发的自动存档有效：灭屏回后台后再次冷启动，进入关卡时弹出 `CONTINUE GAME?`，
+  Continue 后音乐按暂停偏移恢复（§5.3 的 `offset=0x9001c` 即来自“继续游戏”恢复）。
+
+### 5.9 内存
 
 关卡内 + 播放 3 个 stem（同一 MO3 3 个 libopenmpt 实例）+ 171 个预解码 SFX：
 
@@ -354,11 +367,14 @@ sample 内存 + SFX 预解码 PCM。MuMu（PC）无压力；真机内存占用�
    NIGHT_MOONGRAINS 的 drum 跳到 76/77 order 后与 main 的长期漂移未做长时间（>10 分钟）验证。
 5. **credits 歌曲 `ZombiesOnYourLawn.ogg` 未实测**（需要通关冒险才加载）；代码路径是
    `BASS_StreamCreateFile` → `MIX_LoadAudio_IO`，加载日志/播放接口与 MO3 分离，风险低但未跑。
-6. **SFX pan 未实现**（`SetBasePan/SetPan` 保留 no-op）；原版只有极少数资源带 pan。
-7. **内存偏大**（§5.8）：后续可考虑：
+6. **“换关”未完整打通到下一关**：进入关卡（tune=1）、关卡内暂停/恢复、退出关卡回主菜单（tune=7）都实测过；
+   但完整打通 1-1 后自动进入 1-2 的换关流程没跑（两者都会走 `Board::StartLevel → Music::StartGameMusic`，
+   同一代码路径，风险低）。
+7. **SFX pan 未实现**（`SetBasePan/SetPan` 保留 no-op）；原版只有极少数资源带 pan。
+8. **内存偏大**（§5.9）：后续可考虑：
    - SFX 改为 `predecode=false` 按需解码；
    - 3 个 stem 的 module 实例共享（需要重新设计 Music 的 stem 方案，风险较高，暂不做）。
-8. **MuMu 虚拟显示**上 HOME 键不产生真实 Activity 后台事件，本次用灭屏验证生命周期；
+9. **MuMu 虚拟显示**上 HOME 键不产生真实 Activity 后台事件，本次用灭屏验证生命周期；
    真机 HOME/最近任务切换待复测（与 M2 的结论一致）。
 
 ---
