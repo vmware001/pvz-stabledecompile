@@ -368,6 +368,7 @@ SDL_Cursor* LawnApp::mSDLNoCursor = nullptr;
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
+#include "SexyAppFramework/ToolkitOverlay.h"
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -733,6 +734,11 @@ void LawnApp::MakeWindow()
 bool LawnApp::DrawDirtyStuff()
 {
 	if (mIsPlayingVideo) return true;
+#if _HAS_TOOLKIT_OVERLAY
+	// 游戏内悬浮窗修改器(触摸友好, Android 也复用同一套代码). 粒子编辑器自己管理 ImGui 帧.
+	if (!(IsParticleEditor() && mParticleScreen != nullptr))
+		PvzToolkitOverlay::Frame();
+#endif
 	if (IsParticleEditor() && mParticleScreen) mParticleScreen->ImGuiDraw();
 	SDL_SetRenderDrawColor(mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 	SDL_RenderClear(mSDLRenderer);
