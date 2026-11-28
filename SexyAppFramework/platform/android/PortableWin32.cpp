@@ -25,6 +25,63 @@ namespace
 
 char gAppDir[PATH_MAX] = "/data/data/io.github.vmware001.pvzgodyt/files";
 
+// The game is Windows source and builds a lot of paths with backslashes
+// ("userdata\\game1_70.dat", "compiled\\particles\\...").  POSIX only
+// understands '/', so every path that reaches the OS through this layer is
+// normalised first; the Windows build is untouched because this file is
+// Android-only.
+std::string AndroidPosixPath(const char* thePath)
+{
+    std::string aResult = (thePath != nullptr) ? thePath : "";
+    for (char& aChar : aResult)
+    {
+        if (aChar == '\\')
+        {
+            aChar = '/';
+        }
+    }
+    return aResult;
+}
+
+// One-line debug argument file support: Android has no command line, so
+// /sdcard/Android/data/<pkg>/files/pvz_args.txt (plus the per-launch
+// pvz_args_intent.txt written by PvzActivity for `am start --es pvzargs ...`)
+// are folded into GetCommandLineA().  Repair the file if a stale one is there.
+bool ReadArgsFile(const char* theName, std::string& theArgs)
+{
+    FILE* aFile = fopen(theName, "rb");
+    if (aFile == nullptr)
+    {
+        return false;
+    }
+    char aBuffer[1024] = {0};
+    size_t aRead = fread(aBuffer, 1, sizeof(aBuffer) - 1, aFile);
+    fclose(aFile);
+    std::string aText(aBuffer, aRead);
+    // Keep only the first line(s); newlines are argument separators.
+    for (char& aChar : aText)
+    {
+        if (aChar == '\r' || aChar == '\n' || aChar == '\t')
+        {
+            aChar = ' ';
+        }
+    }
+    while (!aText.empty() && aText.front() == ' ')
+    {
+        aText.erase(aText.begin());
+    }
+    while (!aText.empty() && aText.back() == ' ')
+    {
+        aText.pop_back();
+    }
+    if (aText.empty())
+    {
+        return false;
+    }
+    theArgs = aText;
+    return true;
+}
+
 // Every emulate Windows handle starts with a kind tag so CloseHandle() can tell
 // FILE / event / find / file-mapping handles apart.
 enum AndroidHandleKind : uint32_t
@@ -427,15 +484,16 @@ DWORD GetFullPathNameA(LPCSTR theFileName, DWORD theLength, LPSTR theBuffer, LPS
         return 0;
     }
     char aResolved[PATH_MAX] = {0};
-    if (theFileName[0] == '/')
+    std::string aName = AndroidPosixPath(theFileName);
+    if (!aName.empty() && aName[0] == '/')
     {
-        strncpy(aResolved, theFileName, sizeof(aResolved) - 1);
+        strncpy(aResolved, aName.c_str(), sizeof(aResolved) - 1);
     }
     else
     {
         char aCwd[PATH_MAX] = {0};
         getcwd(aCwd, sizeof(aCwd));
-        snprintf(aResolved, sizeof(aResolved), "%s/%s", aCwd, theFileName);
+        snprintf(aResolved, sizeof(aResolved), "%s/%s", aCwd, aName.c_str());
     }
     DWORD aLen = (DWORD)strlen(aResolved);
     if (theLength > aLen)
@@ -549,10 +607,11 @@ HANDLE CreateFileA(LPCSTR theFileName, DWORD theAccess, DWORD, LPSECURITY_ATTRIB
     {
         aMode = "r+b";
     }
-    FILE* aFile = fopen(theFileName, aMode);
+    std::string aPath = AndroidPosixPath(theFileName);
+    FILE* aFile = fopen(aPath.c_str(), aMode);
     if (aFile == nullptr && (theAccess & GENERIC_WRITE) != 0)
     {
-        aFile = fopen(theFileName, "wb");
+        aFile = fopen(aPath.c_str(), "wb");
     }
     if (aFile == nullptr)
     {
@@ -673,22 +732,23 @@ BOOL CloseHandle(HANDLE theObject)
 
 BOOL DeleteFileA(LPCSTR theFileName)
 {
-    return theFileName != nullptr && remove(theFileName) == 0;
+    return theFileName != nullptr && remove(AndroidPosixPath(theFileName).c_str()) == 0;
 }
 
 BOOL MoveFileA(LPCSTR theExisting, LPCSTR theNew)
 {
-    return theExisting != nullptr && theNew != nullptr && rename(theExisting, theNew) == 0;
+    return theExisting != nullptr && theNew != nullptr &&
+        rename(AndroidPosixPath(theExisting).c_str(), AndroidPosixPath(theNew).c_str()) == 0;
 }
 
 BOOL CopyFileA(LPCSTR theExisting, LPCSTR theNew, BOOL)
 {
-    FILE* aSrc = fopen(theExisting, "rb");
+    FILE* aSrc = fopen(AndroidPosixPath(theExisting).c_str(), "rb");
     if (aSrc == nullptr)
     {
         return FALSE;
     }
-    FILE* aDst = fopen(theNew, "wb");
+    FILE* aDst = fopen(AndroidPosixPath(theNew).c_str(), "wb");
     if (aDst == nullptr)
     {
         fclose(aSrc);
@@ -707,8 +767,12 @@ BOOL CopyFileA(LPCSTR theExisting, LPCSTR theNew, BOOL)
 
 DWORD GetFileAttributesA(LPCSTR theFileName)
 {
+    if (theFileName == nullptr)
+    {
+        return INVALID_FILE_ATTRIBUTES;
+    }
     struct stat aStat;
-    if (theFileName == nullptr || stat(theFileName, &aStat) != 0)
+    if (stat(AndroidPosixPath(theFileName).c_str(), &aStat) != 0)
     {
         return INVALID_FILE_ATTRIBUTES;
     }
@@ -722,8 +786,12 @@ BOOL SetFileAttributesA(LPCSTR, DWORD)
 
 BOOL GetFileAttributesExA(LPCSTR theFileName, int, LPVOID theInfo)
 {
+    if (theFileName == nullptr || theInfo == nullptr)
+    {
+        return FALSE;
+    }
     struct stat aStat;
-    if (theFileName == nullptr || theInfo == nullptr || stat(theFileName, &aStat) != 0)
+    if (stat(AndroidPosixPath(theFileName).c_str(), &aStat) != 0)
     {
         return FALSE;
     }
@@ -743,7 +811,8 @@ HANDLE FindFirstFileA(LPCSTR thePattern, LPWIN32_FIND_DATAA theData)
         return INVALID_HANDLE_VALUE;
     }
     AndroidFind* aFind = new AndroidFind();
-    SplitPattern(thePattern, aFind->mPatternDir, aFind->mPattern);
+    std::string aPattern = AndroidPosixPath(thePattern);
+    SplitPattern(aPattern, aFind->mPatternDir, aFind->mPattern);
     aFind->mDir = opendir(aFind->mPatternDir.c_str());
     if (aFind->mDir == nullptr)
     {
@@ -848,7 +917,7 @@ FILE* _wfopen(const wchar_t* theFileName, const wchar_t* theMode)
         aMode[i] = (char)(theMode[i] & 0xFF);
     }
     aMode[aModeLen] = 0;
-    return fopen(aPath, aMode);
+    return fopen(AndroidPosixPath(aPath).c_str(), aMode);
 }
 
 // ------------------------------------------------------ memory mapped files
@@ -1915,7 +1984,35 @@ DWORD GetMessagePos(void)
 
 LPSTR GetCommandLineA(void)
 {
-    static char sCommandLine[] = "PlantsVsZombies.exe";
+    // Android has no usable command line: SDL_main gets argc/argv but the game
+    // reads GetCommandLineA() directly for its debug switches (--iz-endless,
+    // --iz-enhanced, -tod, ...).  Fold the optional argument files in:
+    //   files/pvz_args_intent.txt  written by PvzActivity for
+    //                              `am start ... --es pvzargs "--iz-enhanced"`
+    //   files/pvz_args.txt         persistent one-line debug args (adb push)
+    static char sCommandLine[1536] = "PlantsVsZombies.exe";
+    static bool sBuilt = false;
+    if (!sBuilt)
+    {
+        sBuilt = true;
+        std::string aExtra;
+        std::string aArgs;
+        if (ReadArgsFile("pvz_args_intent.txt", aArgs))
+        {
+            aExtra += " ";
+            aExtra += aArgs;
+        }
+        if (ReadArgsFile("pvz_args.txt", aArgs))
+        {
+            aExtra += " ";
+            aExtra += aArgs;
+        }
+        if (!aExtra.empty() && strlen(sCommandLine) + aExtra.size() < sizeof(sCommandLine) - 1)
+        {
+            strncat(sCommandLine, aExtra.c_str(), sizeof(sCommandLine) - strlen(sCommandLine) - 1);
+        }
+        __android_log_print(ANDROID_LOG_INFO, "PvzAndroid", "command line: %s", sCommandLine);
+    }
     return sCommandLine;
 }
 
@@ -2197,3 +2294,15 @@ INT_PTR DialogBoxIndirectParamA(HINSTANCE, LPDLGTEMPLATE, HWND, DLGPROC, LPARAM)
 }
 
 } // extern "C"
+
+// SexyAppFramework's sexyfopen() on Android: the framework concatenates
+// Windows-style paths ("<appdata>userdata\game1_70.dat"), so normalise the
+// separators before handing the path to the C runtime.  Declared in Common.h.
+FILE* AndroidSexyFopen(const char* thePath, const char* theMode)
+{
+    if (thePath == nullptr || theMode == nullptr)
+    {
+        return nullptr;
+    }
+    return fopen(AndroidPosixPath(thePath).c_str(), theMode);
+}

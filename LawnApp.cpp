@@ -756,6 +756,15 @@ void LawnApp::MakeWindow()
 
 	ImGuiStyle& style = ImGui::GetStyle();
 	float main_scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+#ifdef __ANDROID__
+	// The game renders on a fixed 800x600 logical canvas (letterboxed onto the
+	// device surface).  SDL reports the *physical* display scale (4.0 on a
+	// 640dpi device), but ImGui runs in the logical canvas space, so applying it
+	// made every overlay widget ~4x too large (TOOLKIT button and panel spilled
+	// over half the screen).  The toolkit overlay applies its own touch-friendly
+	// font scale instead (ToolkitOverlay.cpp FontGlobalScale).
+	main_scale = 1.0f;
+#endif
 	style.ScaleAllSizes(main_scale);      
 	style.FontScaleDpi = main_scale;
 
@@ -985,6 +994,16 @@ bool LawnApp::UpdateAppStep(bool* updated)
 						mActive = false;
 					RehupFocus();
 					break;
+#ifdef __ANDROID__
+				case SDL_EVENT_DID_ENTER_BACKGROUND:
+					// The OS can kill a backgrounded process at any time; write the
+					// current level so "continue" works after Home / app switch.
+					// (LostFocus() below does the same for focus changes; MuMu's
+					// virtual game display does not always report those.)
+					if (mBoard != nullptr && mPlayerInfo != nullptr)
+						mBoard->TryToSaveGame();
+					break;
+#endif
 				case SDL_EVENT_WINDOW_RESIZED:
 				{
 					float scale = 1.0f;
@@ -1511,6 +1530,13 @@ void LawnApp::GotFocus()
 //0x44F460
 void LawnApp::LostFocus()
 {
+#ifdef __ANDROID__
+	// Android can kill a backgrounded process at any time; the user expects
+	// "continue" to resume the level after Home / app switch / swiping the app
+	// away.  Persist the board before the pause dialog is shown.
+	if (mBoard != nullptr && mPlayerInfo != nullptr)
+		mBoard->TryToSaveGame();
+#endif
 	if (!mTodCheatKeys && CanPauseNow())
 	{
 		DoPauseDialog();
@@ -3760,7 +3786,12 @@ void LawnApp::LoadingCompleted()
 	}
 	else
 	{
-#ifdef _DEBUG
+#if defined(_DEBUG) || defined(__ANDROID__)
+		// Android has no command line for `--iz-*`; the release build keeps this
+		// test-only shortcut because the args come from
+		// files/pvz_args.txt (adb push) or `am start --es pvzargs ...`
+		// (see GetCommandLineA in PortableWin32.cpp).  The shortcut only fires
+		// when one of the switches is explicitly present.
 		// 全新安装(空 userdata, 无档案)时 mPlayerInfo 为空, 走 IZE 快捷入口会在 PreNewGame 里崩溃, 这里退回正常菜单
 		if (mPlayerInfo != nullptr && (strstr(GetCommandLineA(), "--iz-endless") != nullptr || strstr(GetCommandLineA(), "--iz-full-flowers") != nullptr || strstr(GetCommandLineA(), "--iz-strengthened") != nullptr || strstr(GetCommandLineA(), "--iz-enhanced") != nullptr || strstr(GetCommandLineA(), "--iz-pool-night") != nullptr || strstr(GetCommandLineA(), "--iz-roof-night") != nullptr))
 		{

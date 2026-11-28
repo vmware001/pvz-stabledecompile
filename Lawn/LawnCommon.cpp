@@ -118,16 +118,28 @@ Checkbox* MakeNewCheckbox(int theId, CheckboxListener* theListener, bool theDefa
 //0x4568D0
 SexyString GetSavedGameName(GameMode theGameMode, int theProfileId)
 {
+#ifdef __ANDROID__
+    // POSIX saves live in "<appdata>userdata/game<profile>_<mode>.dat".
+    return GetAppDataFolder() + StrFormat(_S("userdata/game%d_%d.dat"), theProfileId, (int)theGameMode);
+#else
     return GetAppDataFolder() + StrFormat(_S("userdata\\game%d_%d.dat"), theProfileId, (int)theGameMode);
+#endif
 }
 
 SexyString GetSavedGameName(GameMode theGameMode, int theProfileId, int theLevel)
 {
     SexyString aName = GetAppDataFolder();
+#ifdef __ANDROID__
+    if (theGameMode == GameMode::GAMEMODE_ADVENTURE && theLevel != 0 && gLawnApp->mPlayerInfo->mLevel != theLevel)
+        aName += StrFormat(_S("userdata/game%d_%d_replay_%d.dat"), theProfileId, (int)theGameMode, theLevel);
+    else
+        aName += StrFormat(_S("userdata/game%d_%d.dat"), theProfileId, (int)theGameMode);
+#else
     if (theGameMode == GameMode::GAMEMODE_ADVENTURE && theLevel != 0 && gLawnApp->mPlayerInfo->mLevel != theLevel)
         aName += StrFormat(_S("userdata\\game%d_%d_replay_%d.dat"), theProfileId, (int)theGameMode, theLevel);
     else
         aName += StrFormat(_S("userdata\\game%d_%d.dat"), theProfileId, (int)theGameMode);
+#endif
     return aName;
 }
 

@@ -233,7 +233,11 @@ PFILE* PakInterface::FOpen(const char* theFileName, const char* anAccess)
 		}
 	}
 
+#ifdef __ANDROID__
+	FILE* aFP = AndroidSexyFopen(theFileName, anAccess);
+#else
 	FILE* aFP = fopen(theFileName, anAccess);
+#endif
 	if (aFP == NULL)
 		return NULL;
 	PFILE* aPFP = new PFILE;

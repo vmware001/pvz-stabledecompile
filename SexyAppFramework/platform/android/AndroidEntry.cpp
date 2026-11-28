@@ -21,6 +21,7 @@
 
 #include "LawnApp.h"
 #include "GameConstants.h"
+#include "SexyAppFramework/Common.h"
 #include "Sexy.TodLib/TodStringFile.h"
 #include "AndroidDebug.h"
 
@@ -89,6 +90,13 @@ int main(int argc, char** argv)
     }
     AndroidSetAppDir(aDataDir);
 
+    // Saves/config live in "<data dir>/userdata/" (see SetAppDataFolder()'s
+    // Android branch in SexyAppFramework/Common.cpp).  The Windows framework
+    // normally gets this from SHGetFolderPathA(), which never runs on Android
+    // because shell32.dll cannot be loaded.
+    Sexy::SetAppDataFolder(aDataDir);
+    PVZ_LOGI("app data dir: %s", Sexy::GetAppDataFolder().c_str());
+
     {
         char aCwd[1024] = {0};
         if (getcwd(aCwd, sizeof(aCwd)) != nullptr)
@@ -98,6 +106,8 @@ int main(int argc, char** argv)
     }
     PVZ_LOGI("main.pak present: %s", AppFileExists("main.pak") ? "yes" : "NO");
     PVZ_LOGI("dependency.pak present: %s", AppFileExists("dependency.pak") ? "yes" : "NO");
+    PVZ_LOGI("pvz_args.txt present: %s", AppFileExists("pvz_args.txt") ? "yes" : "no");
+    PVZ_LOGI("pvz_args_intent.txt present: %s", AppFileExists("pvz_args_intent.txt") ? "yes" : "no");
 
     gAppCloseRequest = LawnGetCloseRequest;
     gAppHasUsedCheatKeys = LawnHasUsedCheatKeys;

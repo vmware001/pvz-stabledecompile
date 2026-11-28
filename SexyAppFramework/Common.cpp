@@ -123,6 +123,22 @@ SexyString Sexy::GetAppDataFolder()
 
 void Sexy::SetAppDataFolder(const std::string& thePath)
 {
+#ifdef __ANDROID__
+	// Android has no shell32/user profile: the caller (AndroidEntry.cpp) passes
+	// the app's writable data directory.  Store it as a plain POSIX path with a
+	// trailing '/' so "<appdata>userdata/game1_70.dat" resolves properly; the
+	// framework appends Windows separators in a few places and AndroidSexyFopen()
+	// normalises those before touching the filesystem.
+	std::string aPath = thePath;
+	for (size_t i = 0; i < aPath.size(); i++)
+	{
+		if (aPath[i] == '\\')
+			aPath[i] = '/';
+	}
+	if (!aPath.empty() && aPath[aPath.length() - 1] != '/')
+		aPath += '/';
+	Sexy::gAppDataFolder = aPath;
+#else
 	if (CheckForVista())
 	{
 		std::string aPath = thePath;
@@ -142,6 +158,7 @@ void Sexy::SetAppDataFolder(const std::string& thePath)
 
 		Sexy::gAppDataFolder = aPath;
 	}
+#endif // __ANDROID__
 }
 
 

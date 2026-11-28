@@ -8,6 +8,13 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#ifdef __ANDROID__
+// Implemented in SexyAppFramework/platform/android/PortableWin32.cpp: fopen()
+// wrapper that translates Windows '\' separators to POSIX '/'.  The game asks
+// for loose files like "extension\properties\resources.xml".
+FILE* AndroidSexyFopen(const char* thePath, const char* theMode);
+#endif
+
 class PakCollection;
 
 // [定义]资源包文件：包含了若干游戏资源的 .pak 文件。例如：main.pak
@@ -125,7 +132,11 @@ static PFILE* p_fopen(const char* theFileName, const char* theAccess)
 {
 	if (GetPakPtr() != NULL)
 		return (*gPakInterfaceP)->FOpen(theFileName, theAccess);	
+#ifdef __ANDROID__
+	FILE* aFP = AndroidSexyFopen(theFileName, theAccess);
+#else
 	FILE* aFP = fopen(theFileName, theAccess);
+#endif
 	if (aFP == NULL)
 		return NULL;
 	PFILE* aPFile = new PFILE();

@@ -99,7 +99,16 @@ typedef std::string			SexyString;
 #define sexystrcat			strcat
 #define sexystrncpy			strncpy
 #define sexy_stricmp        _stricmp	
+#ifdef __ANDROID__
+// The game builds Windows-style paths ("<appdata>userdata\\game1_70.dat");
+// platform/android/PortableWin32.cpp implements this wrapper to translate the
+// separators before calling the C runtime.
+#include <cstdio>
+FILE* AndroidSexyFopen(const char* thePath, const char* theMode);
+#define sexyfopen			AndroidSexyFopen
+#else
 #define sexyfopen			fopen
+#endif
 #define sexychdir			chdir
 #ifdef __ANDROID__
 // POSIX mkdir() needs a mode argument; win_compat provides the MSVC _mkdir().
