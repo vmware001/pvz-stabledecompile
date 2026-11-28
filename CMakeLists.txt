@@ -35,8 +35,10 @@ set(PVZ_ANDROID_SOURCES
     ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/AndroidEntry.cpp
 )
 
-# The real game sources (filled in for M1 by CMake/android_sources.cmake).
-if(EXISTS ${PVZ_REPO_ROOT}/CMake/android_sources.cmake)
+# M1: full game sources. Off by default so the branch always produces a working
+# M0 APK; enable with -DPVZ_ANDROID_M1=ON once the Android platform layer
+# (win_compat headers + stubs) is in place.
+if(PVZ_ANDROID_M1)
     include(${PVZ_REPO_ROOT}/CMake/android_sources.cmake)
     list(APPEND PVZ_ANDROID_SOURCES ${PVZ_GAME_SOURCES})
 endif()
@@ -81,3 +83,13 @@ target_link_libraries(main PRIVATE
 
 # Keep the exported symbol surface small but make sure SDL_main is visible.
 target_compile_options(main PRIVATE -fno-common)
+
+if(PVZ_ANDROID_M1)
+    target_include_directories(main PRIVATE
+        ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/win_compat
+    )
+    target_compile_options(main PRIVATE
+        -include ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/AndroidPrefix.h
+    )
+endif()
+
