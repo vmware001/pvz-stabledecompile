@@ -252,6 +252,22 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		gStyledContext = theContext;
 
 		ImGuiStyle& aStyle = ImGui::GetStyle();
+#ifdef __ANDROID__
+		// Android draws the overlay in the game's *logical* 800x600 canvas
+		// (ImGui DisplaySize = 800x600), so all metrics below are logical
+		// pixels.  The default ImGui metrics are designed for a ~1080p desktop
+		// window and come out oversized here; keep the overlay compact.  A
+		// 13px font + 2x canvas scale is still comfortably tappable on the
+		// device (physical pixel = logical * 2.4 on MuMu's 2560x1440 screen).
+		aStyle.WindowPadding = ImVec2(8.0f, 8.0f);
+		aStyle.FramePadding = ImVec2(8.0f, 6.0f);
+		aStyle.ItemSpacing = ImVec2(8.0f, 6.0f);
+		aStyle.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
+		aStyle.ScrollbarSize = 20.0f;
+		aStyle.GrabMinSize = 18.0f;
+		aStyle.WindowMinSize = ImVec2(80.0f, 40.0f);
+		aStyle.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+#else
 		aStyle.WindowPadding = ImVec2(12.0f, 12.0f);
 		aStyle.FramePadding = ImVec2(10.0f, 10.0f);		// >= 40 px tall buttons at 1.35 font scale
 		aStyle.ItemSpacing = ImVec2(10.0f, 8.0f);
@@ -260,6 +276,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		aStyle.GrabMinSize = 26.0f;
 		aStyle.WindowMinSize = ImVec2(80.0f, 40.0f);
 		aStyle.WindowTitleAlign = ImVec2(0.0f, 0.5f);
+#endif
 		aStyle.Colors[ImGuiCol_WindowBg] = ImVec4(0.08f, 0.09f, 0.12f, 0.90f);
 		aStyle.Colors[ImGuiCol_TitleBg] = ImVec4(0.12f, 0.14f, 0.20f, 0.95f);
 		aStyle.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.16f, 0.20f, 0.28f, 0.95f);
@@ -272,14 +289,21 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	void DrawGearButton()
 	{
 		ImGuiIO& aIO = ImGui::GetIO();
+#ifdef __ANDROID__
+		// Compact touch label (~90x30 logical px, i.e. ~1/8 of the old area);
+		// the button itself uses a reduced FramePadding so the text still fits.
+		const float aButtonW = ImGui::CalcTextSize("TOOLKIT").x + 40.0f;
+		const float aButtonH = ImGui::GetFontSize() + 15.0f;
+#else
 		const float aButtonW = ImGui::CalcTextSize("TOOLKIT").x + 22.0f;
 		const float aButtonH = ImGui::GetFontSize() + 24.0f;
+#endif
 #ifdef __ANDROID__
 		// Android: bottom-right.  The game's top-right corner is where the main
 		// menu puts the ADVENTURE tombstone and in-level where the menu button is,
 		// so the PC top-right placement would cover them on a touch screen.
 		ImGui::SetNextWindowPos(ImVec2(aIO.DisplaySize.x - aButtonW - 6.0f,
-			aIO.DisplaySize.y - aButtonH - 8.0f), ImGuiCond_Always);
+			aIO.DisplaySize.y - aButtonH - 6.0f), ImGuiCond_Always);
 #else
 		// 右上角卡片栏下方, 不遮挡左下角菜单文字, 横屏下右手拇指也够得到.
 		ImGui::SetNextWindowPos(ImVec2(aIO.DisplaySize.x - aButtonW - 6.0f, 86.0f), ImGuiCond_Always);
@@ -290,7 +314,10 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.55f, 0.15f, 0.95f));
 		ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.35f, 0.05f, 0.95f));
 		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(4.0f, 4.0f));
+		ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(3.0f, 3.0f));
+#ifdef __ANDROID__
+		ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 2.0f));
+#endif
 		ImGui::Begin("##pvz_toolkit_button", nullptr,
 			ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
 			ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
@@ -303,6 +330,9 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (ImGui::Button(gVisible ? "CLOSE" : "TOOLKIT", ImVec2(-1.0f, -1.0f)))
 			gVisible = !gVisible;
 		ImGui::End();
+#ifdef __ANDROID__
+		ImGui::PopStyleVar();
+#endif
 		ImGui::PopStyleVar();
 		ImGui::PopStyleColor(5);
 	}
@@ -327,6 +357,37 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			aMode, aBoard->mLevel, (int)aBoard->mBackground,
 			gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : -1,
 			gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : -1);
+#ifdef __ANDROID__
+		// Android-only verification helper (used by the M2/M3 IZE test matrix):
+		// report how many main plants / flower pots / pumpkin shells / seed slots
+		// the level actually spawned.  Not shown on Windows so the PC overlay is
+		// left untouched.
+		{
+			int aPlants = 0;
+			int aPads = 0;
+			int aPots = 0;
+			int aPumpkins = 0;
+			int aZombies = 0;
+			Plant* aPlant = nullptr;
+			while (aBoard->IteratePlants(aPlant))
+			{
+				if (aPlant->mSeedType == SeedType::SEED_FLOWERPOT)
+					aPots++;
+				else if (aPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
+					aPumpkins++;
+				else if (aPlant->mSeedType == SeedType::SEED_LILYPAD)
+					aPads++;
+				else
+					aPlants++;
+			}
+			Zombie* aZombie = nullptr;
+			while (aBoard->IterateZombies(aZombie))
+				aZombies++;
+			int aSlots = gPvzToolkitBridge.slotCount;
+			ImGui::Text("Plants(core): %d  pads: %d  pots: %d  pumpkin: %d  slots: %d  zombies: %d",
+				aPlants, aPads, aPots, aPumpkins, aSlots, aZombies);
+		}
+#endif
 	}
 
 	void DrawCheatsTab()
@@ -830,9 +891,19 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	void DrawMainWindow()
 	{
 		ImGuiIO& aIO = ImGui::GetIO();
+#ifdef __ANDROID__
+		// Default panel stays small: at most 420x360 logical px on the 800x600
+		// game canvas (the user asked for a compact overlay).  It can still be
+		// dragged/resized; long lists scroll inside their tab.
+		ImGui::SetNextWindowSize(
+			ImVec2(min(420.0f, aIO.DisplaySize.x - 24.0f), min(360.0f, aIO.DisplaySize.y - 36.0f)),
+			ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_FirstUseEver);
+#else
 		ImGui::SetNextWindowSize(ImVec2(aIO.DisplaySize.x > 700.0f ? 620.0f : aIO.DisplaySize.x - 24.0f,
 			aIO.DisplaySize.y > 520.0f ? 470.0f : aIO.DisplaySize.y - 60.0f), ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowPos(ImVec2(24.0f, 30.0f), ImGuiCond_FirstUseEver);
+#endif
 
 		bool aOpen = gVisible;
 		if (ImGui::Begin("PvZ Toolkit (in-game)", &aOpen,
@@ -909,7 +980,15 @@ namespace PvzToolkitOverlay
 
 		ImGuiIO& aIO = ImGui::GetIO();
 		aIO.IniFilename = nullptr;			// never drop imgui.ini into the game folder
+#ifdef __ANDROID__
+		// The overlay works in the 800x600 logical canvas, so the default 13 px
+		// font is the right size (no extra scale).  style.FontScaleDpi is also
+		// forced to 1.0 in LawnApp::MakeWindow() on Android.
+		aIO.FontGlobalScale = 1.0f;
+		ImGui::GetStyle().FontScaleMain = 1.0f;
+#else
 		aIO.FontGlobalScale = 1.35f;		// touch friendly; default font is 13 px
+#endif
 
 		ApplyTouchStyle(aContext);
 
