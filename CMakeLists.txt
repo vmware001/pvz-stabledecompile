@@ -26,9 +26,16 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(PVZ_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(SDL3 CONFIG REQUIRED)
+# M3.5 audio: SDL3_mixer (sound manager + OGG/MP3 music streams) and
+# libopenmpt (MO3 module music, see platform/android/AndroidBass.cpp).
+find_package(SDL3_mixer CONFIG REQUIRED)
+find_package(libopenmpt CONFIG REQUIRED)
 # The vendored libpng 1.0.5 (include/ImageLib/png) needs zlib; take the one
 # already available through vcpkg instead of vendoring another copy.
-find_package(ZLIB REQUIRED)
+# MODULE mode is explicit: SDL3_mixer's package config sets
+# CMAKE_FIND_PACKAGE_PREFER_CONFIG, which would otherwise pick zlib's own
+# ZLIBConfig.cmake (component targets, no ZLIB::ZLIB) over CMake's FindZLIB.
+find_package(ZLIB REQUIRED MODULE)
 # SDL3_ttf is NOT linked on Android: its freetype/libpng16 dependency collides
 # with the vendored libpng 1.0.5 ImageLib.cpp requires.  A no-op TTF_* stub is
 # compiled instead (platform/android/SDL3TTF_stub.cpp) - only debug fonts use it.
@@ -79,6 +86,18 @@ target_include_directories(main PRIVATE
     ${PVZ_REPO_ROOT}/include/zlib
     ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android
 )
+
+# Audio first: SDL3_mixer references SDL3 symbols and libopenmpt pulls in
+# ogg/vorbis/mpg123/zlib, so the dependents must precede SDL3 on the static
+# link line.
+if(TARGET SDL3_mixer::SDL3_mixer-static)
+    target_link_libraries(main PRIVATE SDL3_mixer::SDL3_mixer-static)
+elseif(TARGET SDL3_mixer::SDL3_mixer)
+    target_link_libraries(main PRIVATE SDL3_mixer::SDL3_mixer)
+else()
+    message(FATAL_ERROR "SDL3_mixer target not found (vcpkg: sdl3-mixer)")
+endif()
+target_link_libraries(main PRIVATE libopenmpt::libopenmpt)
 
 if(TARGET SDL3::SDL3-static)
     target_link_libraries(main PRIVATE SDL3::SDL3-static)

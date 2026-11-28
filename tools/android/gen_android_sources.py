@@ -78,7 +78,15 @@ ANDROID_PLATFORM = [
     "SexyAppFramework/platform/android/AndroidEntry.cpp",
     "SexyAppFramework/platform/android/AndroidDebug.cpp",
     "SexyAppFramework/platform/android/PortableWin32.cpp",
+    # M3.5 audio: SDL3_mixer engine + real SoundManager (SFX) and the
+    # BASS-compatible music engine (libopenmpt for MO3, SDL3_mixer for OGG).
+    # PortableAudio.cpp only keeps the PortAudio stubs (microphone mini-games).
+    "SexyAppFramework/platform/android/AndroidAudio.cpp",
+    "SexyAppFramework/platform/android/AndroidBass.cpp",
     "SexyAppFramework/platform/android/PortableAudio.cpp",
+    # The real BASS music interface (Windows builds it through SoundBuild.cpp).
+    # Only the MCI mixer calls in the constructor are #ifdef'd out on Android.
+    "SexyAppFramework/BassMusicInterface.cpp",
     "SexyAppFramework/platform/android/DDInterface_portable.cpp",
     "SexyAppFramework/platform/android/DDImage_portable.cpp",
     "SexyAppFramework/platform/android/SEHCatcher_stub.cpp",
@@ -86,6 +94,17 @@ ANDROID_PLATFORM = [
     "SexyAppFramework/platform/android/ModVal_stub.cpp",
     "SexyAppFramework/platform/android/SysFont_portable.cpp",
     "SexyAppFramework/platform/android/SDL3TTF_stub.cpp",
+]
+
+
+# Sources that are in the Windows project but must not be compiled into the
+# Android library.
+#  * SexyAppFramework/ogg/* is the vendored Tremor Vorbis decoder used only by
+#    DSoundManager.cpp (Windows).  On Android OGG playback goes through
+#    SDL3_mixer, and the real libvorbis pulled in by libopenmpt would collide
+#    with these global symbols (duplicate symbol at link time).
+ANDROID_EXCLUDE_PREFIXES = [
+    "SexyAppFramework/ogg/",
 ]
 
 
@@ -111,6 +130,8 @@ def main() -> int:
     sources = []
     for p in kept:
         if p in WINDOWS_ONLY:
+            continue
+        if any(p.startswith(prefix) for prefix in ANDROID_EXCLUDE_PREFIXES):
             continue
         sources.append(p)
     for members in UNITY_MEMBERS.values():

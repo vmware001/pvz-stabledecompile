@@ -22,6 +22,11 @@ BassMusicInterface::BassMusicInterface(HWND theHWnd)
 {
 	LoadBassDLL();
 
+#ifndef __ANDROID__
+	// Windows-only: query and restore the mixer (wave-out) volume around
+	// BASS_Init, which has the side effect of resetting it.  Android has no
+	// WinMM mixer; the Android backend (platform/android/AndroidBass.cpp)
+	// opens the SDL3_mixer device from BASS_Init instead.
 	MIXERCONTROLDETAILS mcd;
 	MIXERCONTROLDETAILS_UNSIGNED mxcd_u;
 	MIXERLINECONTROLS mxlc;
@@ -53,17 +58,21 @@ BassMusicInterface::BassMusicInterface(HWND theHWnd)
 	mixerGetControlDetails(phmx, &mcd, 0L);
 
 	//return mxcd_u.dwValue;	
+#endif // !__ANDROID__
 
 	BOOL success;(void)success;
-
 	success = gBass->BASS_Init(1, 44100, 0, theHWnd, NULL);
 	gBass->BASS_SetConfig(BASS_CONFIG_BUFFER, 2000);
 
+#ifndef __ANDROID__
 	mixerSetControlDetails(phmx, &mcd, 0L);
+#endif
 
 	gBass->BASS_Start();
 
+#ifndef __ANDROID__
 	mixerClose((HMIXER)phmx);
+#endif
 
 	mMaxMusicVolume = 40;
 

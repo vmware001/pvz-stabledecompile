@@ -1,6 +1,8 @@
 {
   "dependencies": [
     "sdl3",
-    "sdl3-ttf"
+    "sdl3-ttf",
+    "sdl3-mixer",
+    "libopenmpt"
   ]
 }

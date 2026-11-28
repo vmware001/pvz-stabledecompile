@@ -1,10 +1,7 @@
-// Declarations for the Android platform-layer audio replacements.
+// Android platform-layer audio declarations.
+//
+// The M1/M2 silent stubs were replaced in M3.5 by the SDL3_mixer + libopenmpt
+// backend; see AndroidAudio.h.
 #pragma once
 
-namespace Sexy
-{
-class SoundManager;
-
-// Silent SoundManager implemented in platform/android/PortableAudio.cpp.
-SoundManager* AndroidCreateSoundManager();
-} // namespace Sexy
+#include "AndroidAudio.h"
