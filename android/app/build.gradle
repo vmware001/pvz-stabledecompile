@@ -1,0 +1,94 @@
+plugins {
+    id 'com.android.application'
+}
+
+// ---- Local build knobs -----------------------------------------------------
+// VCPKG_ROOT must point to a vcpkg checkout (this machine: android-port/third_party/vcpkg).
+def vcpkgRoot = System.getenv('VCPKG_ROOT')
+def androidNdk = System.getenv('ANDROID_NDK') ?: System.getenv('ANDROID_NDK_HOME') ?: System.getenv('ANDROID_NDK_ROOT')
+def androidNdkVersion = androidNdk ? new File(androidNdk).name : null
+// -PabiFilters=arm64-v8a,x86_64 (default: arm64 only, like the reference project)
+def abiList = (project.hasProperty('abiFilters') ? project.abiFilters : 'arm64-v8a')
+        .split(',')*.trim().findAll { it }
+
+android {
+    namespace 'io.github.vmware001.pvzgodyt'
+    compileSdk 37
+    if (androidNdkVersion) {
+        ndkVersion androidNdkVersion
+    }
+
+    defaultConfig {
+        applicationId "io.github.vmware001.pvzgodyt"
+        minSdk 24
+        targetSdk 37
+        // -PappVersionCode=... -PappVersionName=... to override.
+        versionCode project.hasProperty('appVersionCode') ? project.appVersionCode.toInteger() : 1000
+        versionName project.hasProperty('appVersionName') ? project.appVersionName : '1.0.0-android'
+
+        ndk {
+            abiFilters(*abiList)
+        }
+
+        externalNativeBuild {
+            cmake {
+                def args = ["-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static"]
+                if (!vcpkgRoot) {
+                    throw new GradleException('Set VCPKG_ROOT before building Android (see scripts/build_android.bat).')
+                }
+                // Wrapper toolchain picks the matching vcpkg triplet from ANDROID_ABI.
+                args.add("-DCMAKE_TOOLCHAIN_FILE=${rootDir}/../CMake/vcpkg-android.cmake")
+                args.add("-DVCPKG_ROOT=${vcpkgRoot}")
+                args.add("-DVCPKG_OVERLAY_TRIPLETS=${rootDir}/../CMake/triplets")
+                if (androidNdk) {
+                    args.add("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${androidNdk}/build/cmake/android.toolchain.cmake")
+                } else {
+                    args.add("-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${android.ndkDirectory}/build/cmake/android.toolchain.cmake")
+                }
+                if (project.hasProperty('cmakeArgs')) {
+                    args.addAll(project.cmakeArgs.split(','))
+                }
+                arguments(*args)
+            }
+        }
+    }
+
+    signingConfigs {
+        release {
+            // Release keystore injected through env vars; falls back to debug signing locally.
+            def storeFilePath = System.getenv('PVZ_KEYSTORE_FILE')
+            if (storeFilePath) {
+                storeFile file(storeFilePath)
+                storePassword System.getenv('PVZ_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('PVZ_KEY_ALIAS')
+                keyPassword System.getenv('PVZ_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig System.getenv('PVZ_KEYSTORE_FILE') ? signingConfigs.release : signingConfigs.debug
+        }
+        debug {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../../CMakeLists.txt"
+            version "3.22.1+"
+        }
+    }
+
+    buildFeatures {
+        prefab true
+    }
+
+    lint {
+        abortOnError false
+    }
+}

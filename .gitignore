@@ -8,3 +8,15 @@ Plants Vs. Zombies/*
 Plants Vs. Zombies/main.pak.bak
 Plants Vs. Zombies/dependency.pak.bak
 bin/*
+# --- Android build (M0/M1) ---
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/app/.cxx/
+/android/local.properties
+/android/.idea/
+/android/app/release/
+*.apk
+*.aab
+/logs/
+/tools/android/*.log
