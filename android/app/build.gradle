@@ -23,8 +23,8 @@ android {
         minSdk 24
         targetSdk 37
         // -PappVersionCode=... -PappVersionName=... to override.
-        versionCode project.hasProperty('appVersionCode') ? project.appVersionCode.toInteger() : 1000
-        versionName project.hasProperty('appVersionName') ? project.appVersionName : '1.0.0-android'
+        versionCode project.hasProperty('appVersionCode') ? project.appVersionCode.toInteger() : 1100
+        versionName project.hasProperty('appVersionName') ? project.appVersionName : '1.1.0-android'
 
         ndk {
             abiFilters(*abiList)
@@ -91,7 +91,31 @@ android {
         prefab true
     }
 
+    // Game payload shipped inside the APK (first-launch deployment into the
+    // app's external files dir, see AssetDeployer.java).  The .pak files are
+    // stored uncompressed: deployment reads them straight from the APK, which
+    // makes the first-launch copy noticeably faster, and they are already
+    // compressed internally.
+    androidResources {
+        noCompress += ['pak']
+    }
+
     lint {
         abortOnError false
     }
 }
+
+// Fail the build loudly instead of shipping an APK without game data.
+// scripts/build_android.bat runs scripts/stage_android_assets.ps1 first.
+tasks.register('checkPvzAssets') {
+    doLast {
+        def manifest = file('src/main/assets/pvz/deploy_manifest.txt')
+        def payload = file('src/main/assets/pvz/data/main.pak')
+        if (!manifest.exists() || !payload.exists()) {
+            throw new GradleException(
+                'Game payload assets are missing (src/main/assets/pvz). ' +
+                'Run scripts\\build_android.bat or scripts\\stage_android_assets.ps1 first.')
+        }
+    }
+}
+preBuild.dependsOn 'checkPvzAssets'

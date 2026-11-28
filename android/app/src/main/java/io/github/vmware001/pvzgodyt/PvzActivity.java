@@ -1,5 +1,6 @@
 package io.github.vmware001.pvzgodyt;
 
+import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
@@ -16,21 +17,41 @@ import android.window.OnBackInvokedDispatcher;
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 
 /**
  * SDL3 activity for the PvZ GOTY mod.
  *
  * The game reads its data (main.pak / dependency.pak / properties/) directly
- * from the app-specific external directory, so no SAF import UI is needed for
- * the M0/M1 bring-up.  A user-facing resource import screen is a later
- * milestone; for now the directory is populated with `adb push`.
+ * from the app-specific external directory.  {@link DeployActivity} is the
+ * launcher and makes sure that directory is populated from the APK assets
+ * before this activity starts; if this activity is started directly (adb) and
+ * the payload is still missing, it redirects to the deploy screen instead of
+ * letting libmain.so fail on a missing pak.
+ *
+ * <p>Debug switches (--iz-endless, --iz-enhanced, ...) are passed without a
+ * command line: {@code am start --es pvzargs "--iz-enhanced"} writes
+ * {@code files/pvz_args_intent.txt}, which AndroidEntry's GetCommandLineA()
+ * folds into the game's "command line".  A persistent
+ * {@code files/pvz_args.txt} works the same way for repeated runs.
  */
 public class PvzActivity extends SDLActivity {
     private static final String TAG = "PvzAndroid";
+    /** One-line debug arguments written by the deploy/launcher flow. */
+    public static final String ARGS_INTENT_FILE = "pvz_args_intent.txt";
     private OnBackInvokedCallback mBackCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (!AssetDeployer.isReady(this)) {
+            Log.i(TAG, "game data not deployed yet; handing over to DeployActivity");
+            startActivity(new Intent(this, DeployActivity.class));
+            finish();
+            return;
+        }
+        applyDebugArgs();
+
         File extDir = getExternalFilesDir(null);
         if (extDir != null && !extDir.exists()) {
             extDir.mkdirs();
@@ -47,6 +68,39 @@ public class PvzActivity extends SDLActivity {
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 mBackCallback
             );
+        }
+    }
+
+    /**
+     * Writes the optional {@code pvzargs} intent extra to the file that the
+     * native GetCommandLineA() reads.  A stale file is deleted so a debug run
+     * does not leak into the next normal launch.
+     */
+    private void applyDebugArgs() {
+        File aDir = AssetDeployer.dataDir(this);
+        if (aDir == null) {
+            return;
+        }
+        File aFile = new File(aDir, ARGS_INTENT_FILE);
+        String aArgs = null;
+        Intent aIntent = getIntent();
+        if (aIntent != null) {
+            aArgs = aIntent.getStringExtra("pvzargs");
+        }
+        try {
+            if (aArgs != null && !aArgs.trim().isEmpty()) {
+                FileOutputStream aOut = new FileOutputStream(aFile, false);
+                try {
+                    aOut.write((aArgs.trim() + "\n").getBytes());
+                } finally {
+                    aOut.close();
+                }
+                Log.i(TAG, "debug args: " + aArgs.trim());
+            } else if (aFile.exists() && !aFile.delete()) {
+                Log.w(TAG, "cannot delete stale " + aFile);
+            }
+        } catch (IOException anError) {
+            Log.w(TAG, "cannot write debug args file: " + anError);
         }
     }
 
@@ -73,8 +127,12 @@ public class PvzActivity extends SDLActivity {
     }
 
     private void dispatchBackToSdl() {
-        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_BACK);
-        SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_BACK);
+        // Android back = the PC "ESC" key: in a level it opens the game menu
+        // (from which MAIN MENU is reachable), in dialogs it cancels them.
+        // SDL maps KEYCODE_BACK to SDLK_AC_BACK, which the game does not know,
+        // so send the ESC key explicitly.
+        SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_ESCAPE);
+        SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_ESCAPE);
     }
 
     private void hideSystemUI() {

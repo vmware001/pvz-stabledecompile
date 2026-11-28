@@ -18,6 +18,21 @@
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true">
 
+        <!-- First-launch payload deployment (launcher); starts PvzActivity when
+             the game data in the app's external files dir is complete. -->
+        <activity
+            android:name=".DeployActivity"
+            android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:exported="true"
+            android:screenOrientation="userLandscape">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- SDL3 game surface (also reachable directly through adb for tests). -->
         <activity
             android:name=".PvzActivity"
             android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
@@ -25,12 +40,7 @@
             android:exported="true"
             android:hardwareAccelerated="true"
             android:launchMode="singleInstance"
-            android:screenOrientation="userLandscape">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
+            android:screenOrientation="userLandscape" />
 
     </application>
 

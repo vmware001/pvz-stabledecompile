@@ -20,3 +20,5 @@ bin/*
 *.aab
 /logs/
 /tools/android/*.log
+# --- Android M2: payload staged from the Windows release build ---
+/android/app/src/main/assets/pvz/
