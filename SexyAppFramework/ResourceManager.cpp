@@ -658,17 +658,17 @@ bool ResourceManager::LoadAlphaGridImage(ImageRes* theRes, DDImage* theImage)
 	if (anAlphaImage->mWidth != aCelWidth || anAlphaImage->mHeight != aCelHeight)
 		return Fail(StrFormat("GridAlphaImage size mismatch between %s and %s", theRes->mPath.c_str(), theRes->mAlphaGridImage.c_str()));
 
-	unsigned long* aMasterRowPtr = theImage->mBits;
+	ulong* aMasterRowPtr = theImage->mBits;
 	for (int i = 0; i < aNumRows; i++)
 	{
-		unsigned long* aMasterColPtr = aMasterRowPtr;
+		ulong* aMasterColPtr = aMasterRowPtr;
 		for (int j = 0; j < aNumCols; j++)
 		{
-			unsigned long* aRowPtr = aMasterColPtr;
-			unsigned long* anAlphaBits = anAlphaImage->mBits;
+			ulong* aRowPtr = aMasterColPtr;
+			ulong* anAlphaBits = anAlphaImage->mBits;
 			for (int y = 0; y < aCelHeight; y++)
 			{
-				unsigned long* aDestPtr = aRowPtr;
+				ulong* aDestPtr = aRowPtr;
 				for (int x = 0; x < aCelWidth; x++)
 				{
 					*aDestPtr = (*aDestPtr & 0x00FFFFFF) | ((*anAlphaBits & 0xFF) << 24);
@@ -703,8 +703,8 @@ bool ResourceManager::LoadAlphaImage(ImageRes* theRes, DDImage* theImage)
 	if (anAlphaImage->mWidth != theImage->mWidth || anAlphaImage->mHeight != theImage->mHeight)
 		return Fail(StrFormat("AlphaImage size mismatch between %s and %s", theRes->mPath.c_str(), theRes->mAlphaImage.c_str()));
 
-	unsigned long* aBits1 = theImage->mBits;
-	unsigned long* aBits2 = anAlphaImage->mBits;
+	ulong* aBits1 = theImage->mBits;
+	ulong* aBits2 = anAlphaImage->mBits;
 	int aSize = theImage->mWidth * theImage->mHeight;
 
 	for (int i = 0; i < aSize; i++)

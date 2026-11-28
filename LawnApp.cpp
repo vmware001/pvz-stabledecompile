@@ -63,7 +63,9 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <winhttp.h>
+#if defined(_MSC_VER)
 #pragma comment(lib, "winhttp.lib")
+#endif
 
 bool gIsPartnerBuild = false;
 bool gSlowMo = false;  //0x6A9EAA
@@ -369,10 +371,12 @@ SDL_Cursor* LawnApp::mSDLNoCursor = nullptr;
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
 
+#ifndef __ANDROID__
 extern "C" {
 #include <libavformat/avformat.h>
 #include <libavcodec/avcodec.h>
 }
+#endif
 
 #include <SDL3_ttf/SDL_ttf.h>
 
@@ -383,6 +387,15 @@ bool LawnApp::mIsPlayingVideo = false;
 // I wouldn't be able to make this without Codotaku. Huge W for them
 bool LawnApp::PlayVideo(std::string url, bool isSkipable, Color bgColor)
 {
+#ifdef __ANDROID__
+	// M1: the ffmpeg/libav video path is not compiled on Android (no libav in
+	// the APK).  Callers only use PlayVideo for optional intro videos.
+	(void)isSkipable;
+	(void)bgColor;
+	mIsPlayingVideo = false;
+	TodTrace("Video playback disabled on Android: %s\n", url.c_str());
+	return false;
+#else
 	mIsPlayingVideo = true;
 
 	AVFormatContext* format_context = NULL;
@@ -616,6 +629,7 @@ bool LawnApp::PlayVideo(std::string url, bool isSkipable, Color bgColor)
 	if (willShutdown) Shutdown();
 
 	return true;
+#endif // __ANDROID__
 }
 
 void LawnApp::MakeWindow()
@@ -674,6 +688,22 @@ void LawnApp::MakeWindow()
 	SDL_RendererLogicalPresentation presentationMode;
 
 	mSDLWindow = SDL_CreateWindow(mTitle.c_str(), mWidth, mHeight, windowFlags);
+#ifdef __ANDROID__
+	// Android has no D3D/desktop-GL backends: use SDL's default (OpenGL ES) and
+	// only steer away from the "gpu" backend, which cannot read pixels back for
+	// ReanimatorCache.
+	mSDLRenderer = SDL_CreateRenderer(mSDLWindow, nullptr);
+	{
+		const char* aName = mSDLRenderer ? SDL_GetRendererName(mSDLRenderer) : nullptr;
+		if (aName != nullptr && strcmp(aName, "gpu") == 0)
+		{
+			SDL_DestroyRenderer(mSDLRenderer);
+			mSDLRenderer = SDL_CreateRenderer(mSDLWindow, "opengles2");
+			if (mSDLRenderer == nullptr)
+				mSDLRenderer = SDL_CreateRenderer(mSDLWindow, nullptr);
+		}
+	}
+#else
 	// 部分机器的 SDL3 默认选中不支持纹理回读的渲染后端(如 gpu), 会导致
 	// ReanimatorCache 回读崩溃; 按回读兼容性排序指定优先级, 游戏其余渲染不受影响。
 	SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11,direct3d12,opengl,gpu,software");
@@ -691,6 +721,7 @@ void LawnApp::MakeWindow()
 				mSDLRenderer = SDL_CreateRenderer(mSDLWindow, nullptr);
 		}
 	}
+#endif
 	{
 		// 记录实际后端便于远程诊断
 		const char* aRendererName = mSDLRenderer ? SDL_GetRendererName(mSDLRenderer) : "(null)";
@@ -733,7 +764,9 @@ void LawnApp::MakeWindow()
 bool LawnApp::DrawDirtyStuff()
 {
 	if (mIsPlayingVideo) return true;
+#ifndef __ANDROID__
 	if (IsParticleEditor() && mParticleScreen) mParticleScreen->ImGuiDraw();
+#endif
 	SDL_SetRenderDrawColor(mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 	SDL_RenderClear(mSDLRenderer);
 	return SexyAppBase::DrawDirtyStuff();
@@ -1263,11 +1296,13 @@ LawnApp::~LawnApp()
 		mWidgetManager->RemoveWidget(mLanguageScreen);
 		delete mLanguageScreen;
 	}
+#ifndef __ANDROID__
 	if (mParticleScreen)
 	{
 		mWidgetManager->RemoveWidget(mParticleScreen);
 		delete mParticleScreen;
 	}
+#endif
 
 	delete mProfileMgr;
 	delete mLastLevelStats;
@@ -3272,6 +3307,7 @@ void LawnApp::LoadingThreadCompleted()
 
 //0x452CB0
 // ---- 自动更新与修改器随启 ----
+#ifndef __ANDROID__
 static bool GetExeDirW(wchar_t* out, int n)
 {
 	if (!GetModuleFileNameW(NULL, out, n))
@@ -3632,6 +3668,8 @@ static DWORD WINAPI UpdateThreadProc(LPVOID)
 	return 0;
 }
 
+#endif // __ANDROID__
+
 // 启动时只做一次的任务: 拉起修改器 + 起自动更新/崩溃上报线程
 // (LoadingCompleted 会被标题界面的点击/按键多次调用, 不能每次都联网)
 static LONG sStartupTasksDone = 0;
@@ -3640,11 +3678,16 @@ static void StartupTasksOnce()
 	if (InterlockedExchange(&sStartupTasksDone, 1) != 0)
 		return;
 
+#ifdef __ANDROID__
+	// M1: no external toolkit process, no WinHTTP auto-update / crash upload
+	// (the helper block above is not compiled on Android).
+#else
 	TryLaunchToolkit();
 	DWORD aTid;
 	HANDLE aTh = CreateThread(NULL, 0, UpdateThreadProc, NULL, 0, &aTid);
 	if (aTh != NULL)
 		CloseHandle(aTh);
+#endif
 }
 
 void LawnApp::LoadingCompleted()
@@ -5313,7 +5356,12 @@ void LawnApp::EnforceCursor()
 		return;
 	}
 
+#ifdef __ANDROID__
+    // The SDL window has no Win32 client area; skip the hit test.
+    LRESULT hitTest = HTCLIENT;
+#else
     LRESULT hitTest = SendMessage(mHWnd, WM_NCHITTEST, 0, MAKELPARAM(GET_X_LPARAM(GetMessagePos()), GET_Y_LPARAM(GetMessagePos())));
+#endif
 	if (hitTest != HTCLIENT)
 		return;
 
@@ -5670,6 +5718,11 @@ bool LawnApp::IsLastStandEndless(GameMode theGameMode)
 
 void LawnApp::ShowParticleEditor()
 {
+#ifdef __ANDROID__
+	// The particle editor is a Windows-only developer tool (Editor/ sources are
+	// not compiled for Android); IsParticleEditor() is always false here.
+	return;
+#else
 	if (mGameSelector)
 	{
 		mWidgetManager->RemoveWidget(mGameSelector);
@@ -5681,6 +5734,7 @@ void LawnApp::ShowParticleEditor()
 	mWidgetManager->AddWidget(mParticleScreen);
 	mWidgetManager->BringToBack(mParticleScreen);
 	mWidgetManager->SetFocus(mParticleScreen);
+#endif // __ANDROID__
 }
 
 bool LawnApp::TryToInitializePA()

@@ -211,7 +211,7 @@ void TodTraceAndLog(const char* theFormat, ...)
 void TodTraceWithoutSpamming(const char* theFormat, ...)
 {
 #ifdef _SHOW_OUTPUT_CONSOLE
-	static __time64_t gLastTraceTime = 0i64;
+	static __time64_t gLastTraceTime = 0LL;
 	__time64_t aTime = _time64(nullptr);
 	if (aTime < gLastTraceTime)
 	{

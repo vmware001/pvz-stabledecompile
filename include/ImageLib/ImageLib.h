@@ -12,7 +12,7 @@ class Image
 public:
 	int						mWidth;
 	int						mHeight;
-	unsigned long*			mBits;
+	ulong*				mBits;
 
 public:
 	Image();
@@ -20,7 +20,7 @@ public:
 
 	int						GetWidth();
 	int						GetHeight();
-	unsigned long*			GetBits();
+	ulong*			GetBits();
 };
 
 bool WriteJPEGImage(const SexyString& theFileName, Image* theImage);

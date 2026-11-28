@@ -131,14 +131,23 @@ FoleyTypeData::FoleyTypeData()
 
 int TodDSoundInstance::GetSoundPosition()
 {
+#ifdef __ANDROID__
+	// Silent audio: there is no DirectSound buffer to query.
+	return 0;
+#else
 	unsigned long dwCurrentPlayerCursor;
 	mSoundBuffer->GetCurrentPosition(&dwCurrentPlayerCursor, nullptr);
 	return dwCurrentPlayerCursor;
+#endif
 }
 
 void TodDSoundInstance::SetSoundPosition(int thePosition)
 {
+#ifdef __ANDROID__
+	(void)thePosition;
+#else
 	mSoundBuffer->SetCurrentPosition(thePosition);
+#endif
 }
 
 void TodFoleyInitialize(FoleyParams* theFoleyParamArray, int theFoleyParamArraySize)

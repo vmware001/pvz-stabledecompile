@@ -257,7 +257,7 @@ MemoryImage* ReanimatorCache::ConvertSDL3ImageToMemoryImage(MemoryImage* theImag
 	int aBitsCount = theImage->mWidth * theImage->mHeight;
 	aImage->mWidth = theImage->mWidth;
 	aImage->mHeight = theImage->mHeight;
-	aImage->mBits = new unsigned long[aBitsCount + 1];
+	aImage->mBits = new ulong[aBitsCount + 1];
 	aImage->mHasTrans = true;
 	aImage->mHasAlpha = true;
 	memset(aImage->mBits, 0, aBitsCount * sizeof(unsigned long));
@@ -795,7 +795,7 @@ static bool GetImageContentBounds(MemoryImage* theImage, int& theLeft, int& theT
 	theBottom = -1;
 	for (int y = 0; y < h; y++)
 	{
-		unsigned long* aRow = theImage->mBits + y * w;
+		ulong* aRow = theImage->mBits + y * w;
 		for (int x = 0; x < w; x++)
 		{
 			if (aRow[x] != 0)
@@ -877,7 +877,7 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 		aLogical->Create(CANVAS, CANVAS);
 		aLogical->mHasTrans = true;
 		aLogical->mHasAlpha = true;
-		unsigned long* aDst = aLogical->GetBits();
+		ulong* aDst = aLogical->GetBits();
 		for (int y = 0; y < CANVAS; y++)
 			memcpy(aDst + y * CANVAS, aFull->mBits + y * aFull->mWidth, CANVAS * sizeof(unsigned long));
 		delete aFull;
@@ -892,13 +892,13 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 	aSquashed->Create(CANVAS, CANVAS);
 	aSquashed->mHasTrans = true;
 	aSquashed->mHasAlpha = true;
-	unsigned long* aDst = aSquashed->GetBits();
-	memset(aDst, 0, CANVAS * CANVAS * sizeof(unsigned long));
+	ulong* aDst = aSquashed->GetBits();
+	memset(aDst, 0, CANVAS * CANVAS * sizeof(ulong));
 	int aSquashTop = aB - (aB - aT) / 4;
 	for (int y = aSquashTop; y <= aB; y++)
 	{
 		int aSrcBase = aT + (y - aSquashTop) * 4;
-		unsigned long* aDstRow = aDst + y * CANVAS;
+		ulong* aDstRow = aDst + y * CANVAS;
 		for (int x = 0; x < CANVAS; x++)
 		{
 			unsigned int aSumA = 0, aSumR = 0, aSumG = 0, aSumB = 0;

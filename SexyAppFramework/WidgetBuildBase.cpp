@@ -12,5 +12,7 @@
 #include "ButtonWidget.cpp"
 #include "Dialog.cpp"
 #include "DialogButton.cpp"
-#include "FlashWidget.cpp"
+#if !defined(__ANDROID__)
+#include "FlashWidget.cpp" // ActiveX/COM only; not available on Android
+#endif
 #include "WidgetContainer.cpp"

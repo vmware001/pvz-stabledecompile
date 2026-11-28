@@ -3183,7 +3183,7 @@ Sexy::ResourceId Sexy::GetIdByVariable(void* theVariable)
 			aMap[*(int*)gResources[i]] = i;
 	}
 
-	auto anIter = aMap.find((int)theVariable);
+	auto anIter = aMap.find((int)(intptr_t)theVariable);
 	return anIter == aMap.end() ? ResourceId::RESOURCE_ID_MAX : (ResourceId)anIter->second;
 }
 /*

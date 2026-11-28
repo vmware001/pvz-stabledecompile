@@ -9,10 +9,13 @@
 #include <android/log.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -22,26 +25,73 @@ namespace
 
 char gAppDir[PATH_MAX] = "/data/data/io.github.vmware001.pvzgodyt/files";
 
+// Every emulate Windows handle starts with a kind tag so CloseHandle() can tell
+// FILE / event / find / file-mapping handles apart.
+enum AndroidHandleKind : uint32_t
+{
+    ANDROID_HANDLE_FILE = 0x46494C45u,    // 'FILE'
+    ANDROID_HANDLE_FIND = 0x46494E44u,    // 'FIND'
+    ANDROID_HANDLE_EVENT = 0x45564E54u,   // 'EVNT'
+    ANDROID_HANDLE_MAPPING = 0x4D415000u, // 'MAP\0'
+};
+
+struct AndroidHandleHeader
+{
+    uint32_t mKind = 0;
+};
+
 struct AndroidFile
 {
+    uint32_t mKind = ANDROID_HANDLE_FILE;
     FILE* mFile = nullptr;
 };
 
 struct AndroidFind
 {
+    uint32_t mKind = ANDROID_HANDLE_FIND;
     DIR* mDir = nullptr;
     std::string mPatternDir;
     std::string mPattern;
     bool mFirst = true;
 };
 
-struct AndroidEvent
+struct AndroidEventImpl
 {
+    uint32_t mKind = ANDROID_HANDLE_EVENT;
     pthread_mutex_t mMutex = PTHREAD_MUTEX_INITIALIZER;
     pthread_cond_t mCond = PTHREAD_COND_INITIALIZER;
     bool mSignalled = false;
     bool mManualReset = false;
 };
+
+struct AndroidMapping
+{
+    uint32_t mKind = ANDROID_HANDLE_MAPPING;
+    std::string mName;
+    HANDLE mFile = nullptr;
+    std::vector<char> mData;
+};
+
+std::mutex gMappingMutex;
+std::vector<AndroidMapping*> gMappings;
+
+// Named mappings (PakInterface shares one PakInterfaceBase* through a named
+// mapping) must return the same buffer for every caller in the process.
+AndroidMapping* FindNamedMapping(const char* theName)
+{
+    if (theName == nullptr || *theName == 0)
+    {
+        return nullptr;
+    }
+    for (AndroidMapping* aMapping : gMappings)
+    {
+        if (aMapping->mName == theName)
+        {
+            return aMapping;
+        }
+    }
+    return nullptr;
+}
 
 void SplitPattern(const std::string& thePattern, std::string& theDir, std::string& theName)
 {
@@ -187,20 +237,20 @@ void Sleep(DWORD theMilliseconds)
     SDL_Delay(theMilliseconds);
 }
 
-BOOL QueryPerformanceCounter(LONGLONG* theCount)
+BOOL QueryPerformanceCounter(LARGE_INTEGER* theCount)
 {
     if (theCount != nullptr)
     {
-        *theCount = (LONGLONG)SDL_GetPerformanceCounter();
+        theCount->QuadPart = (int64_t)SDL_GetPerformanceCounter();
     }
     return TRUE;
 }
 
-BOOL QueryPerformanceFrequency(LONGLONG* theFrequency)
+BOOL QueryPerformanceFrequency(LARGE_INTEGER* theFrequency)
 {
     if (theFrequency != nullptr)
     {
-        *theFrequency = (LONGLONG)SDL_GetPerformanceFrequency();
+        theFrequency->QuadPart = (int64_t)SDL_GetPerformanceFrequency();
     }
     return TRUE;
 }
@@ -248,11 +298,6 @@ int MessageBoxW(HWND theWnd, LPCWSTR theText, LPCWSTR theCaption, UINT theType)
         wcstombs(aCaption, theCaption, sizeof(aCaption) - 1);
     }
     return MessageBoxA(theWnd, aText, aCaption, theType);
-}
-
-int MessageBox(HWND theWnd, LPCSTR theText, LPCSTR theCaption, UINT theType)
-{
-    return MessageBoxA(theWnd, theText, theCaption, theType);
 }
 
 void OutputDebugStringA(LPCSTR theString)
@@ -588,15 +633,42 @@ DWORD GetFileSize(HANDLE theFile, LPDWORD theHigh)
 
 BOOL CloseHandle(HANDLE theObject)
 {
-    AndroidFile* aHandle = (AndroidFile*)theObject;
-    if (aHandle != nullptr && aHandle->mFile != nullptr)
+    if (theObject == nullptr || theObject == INVALID_HANDLE_VALUE)
     {
-        fclose(aHandle->mFile);
-        delete aHandle;
+        return FALSE;
+    }
+    AndroidHandleHeader* aHeader = (AndroidHandleHeader*)theObject;
+    switch (aHeader->mKind)
+    {
+    case ANDROID_HANDLE_FILE:
+    {
+        AndroidFile* aFile = (AndroidFile*)theObject;
+        if (aFile->mFile != nullptr)
+        {
+            fclose(aFile->mFile);
+        }
+        delete aFile;
         return TRUE;
     }
-    delete (AndroidEvent*)theObject;
-    return TRUE;
+    case ANDROID_HANDLE_EVENT:
+        delete (AndroidEventImpl*)theObject;
+        return TRUE;
+    case ANDROID_HANDLE_FIND:
+        return FindClose(theObject);
+    case ANDROID_HANDLE_MAPPING:
+    {
+        AndroidMapping* aMapping = (AndroidMapping*)theObject;
+        {
+            std::lock_guard<std::mutex> aLock(gMappingMutex);
+            gMappings.erase(std::remove(gMappings.begin(), gMappings.end(), aMapping), gMappings.end());
+        }
+        delete aMapping;
+        return TRUE;
+    }
+    default:
+        // Unknown handle: nothing sane can be done, but never crash the game.
+        return FALSE;
+    }
 }
 
 BOOL DeleteFileA(LPCSTR theFileName)
@@ -736,10 +808,140 @@ BOOL GetFileTime(HANDLE theFile, LPFILETIME theCreation, LPFILETIME theAccess, L
     return TRUE;
 }
 
+// Unsuffixed Wide/ANSI aliases used directly by PakInterface.h.
+HANDLE FindFirstFile(LPCSTR thePattern, LPWIN32_FIND_DATAA theData)
+{
+    return FindFirstFileA(thePattern, theData);
+}
+
+BOOL FindNextFile(HANDLE theFind, LPWIN32_FIND_DATAA theData)
+{
+    return FindNextFileA(theFind, theData);
+}
+
+// _wfopen: the game passes UTF-16 paths from the Win32 layer.  Convert to UTF-8
+// (the only encoding Android's CRT understands) and call fopen().
+FILE* _wfopen(const wchar_t* theFileName, const wchar_t* theMode)
+{
+    if (theFileName == nullptr || theMode == nullptr)
+    {
+        return nullptr;
+    }
+    char aPath[PATH_MAX * 3];
+    char aMode[16];
+    char* aConverted = SDL_iconv_string("UTF-8", "WCHAR_T",
+        (const char*)theFileName, (wcslen(theFileName) + 1) * sizeof(wchar_t));
+    if (aConverted == nullptr)
+    {
+        return nullptr;
+    }
+    strncpy(aPath, aConverted, sizeof(aPath) - 1);
+    aPath[sizeof(aPath) - 1] = 0;
+    SDL_free(aConverted);
+    size_t aModeLen = wcslen(theMode);
+    if (aModeLen >= sizeof(aMode))
+    {
+        aModeLen = sizeof(aMode) - 1;
+    }
+    for (size_t i = 0; i < aModeLen; i++)
+    {
+        aMode[i] = (char)(theMode[i] & 0xFF);
+    }
+    aMode[aModeLen] = 0;
+    return fopen(aPath, aMode);
+}
+
+// ------------------------------------------------------ memory mapped files
+HANDLE CreateFileMappingA(HANDLE theFile, LPSECURITY_ATTRIBUTES, DWORD,
+    DWORD theSizeHigh, DWORD theSizeLow, LPCSTR theName)
+{
+    uint64_t aSize = ((uint64_t)theSizeHigh << 32) | theSizeLow;
+
+    std::lock_guard<std::mutex> aLock(gMappingMutex);
+
+    AndroidMapping* aExisting = FindNamedMapping(theName);
+    if (aExisting != nullptr)
+    {
+        return (HANDLE)aExisting;
+    }
+
+    AndroidMapping* aMapping = new AndroidMapping();
+    aMapping->mName = (theName != nullptr) ? theName : "";
+    aMapping->mFile = theFile;
+
+    if (theFile == nullptr || theFile == INVALID_HANDLE_VALUE)
+    {
+        if (aSize == 0)
+        {
+            aSize = 4096;
+        }
+        aMapping->mData.resize((size_t)aSize, 0);
+    }
+    else
+    {
+        AndroidFile* aHandle = (AndroidFile*)theFile;
+        if (aHandle->mKind != ANDROID_HANDLE_FILE || aHandle->mFile == nullptr)
+        {
+            delete aMapping;
+            return nullptr;
+        }
+        long aSaved = ftell(aHandle->mFile);
+        fseek(aHandle->mFile, 0, SEEK_END);
+        long aFileSize = ftell(aHandle->mFile);
+        fseek(aHandle->mFile, 0, SEEK_SET);
+        if (aSize == 0)
+        {
+            aSize = (uint64_t)aFileSize;
+        }
+        aMapping->mData.resize((size_t)aSize);
+        size_t aRead = 0;
+        if (aSize > 0 && aFileSize > 0)
+        {
+            aRead = fread(aMapping->mData.data(), 1, (size_t)aSize, aHandle->mFile);
+        }
+        if (aRead < aMapping->mData.size())
+        {
+            // Reading past EOF is fine: the tail stays zero-filled.
+        }
+        fseek(aHandle->mFile, aSaved, SEEK_SET);
+    }
+
+    gMappings.push_back(aMapping);
+    return (HANDLE)aMapping;
+}
+
+PVOID MapViewOfFile(HANDLE theMapping, DWORD, DWORD theOffsetHigh, DWORD theOffsetLow,
+    size_t theNumberOfBytes)
+{
+    AndroidMapping* aMapping = (AndroidMapping*)theMapping;
+    if (aMapping == nullptr || aMapping->mKind != ANDROID_HANDLE_MAPPING)
+    {
+        return nullptr;
+    }
+    uint64_t anOffset = ((uint64_t)theOffsetHigh << 32) | theOffsetLow;
+    if (anOffset >= aMapping->mData.size())
+    {
+        return nullptr;
+    }
+    (void)theNumberOfBytes;
+    return aMapping->mData.data() + anOffset;
+}
+
+BOOL UnmapViewOfFile(const void*)
+{
+    // The buffer is owned by the mapping handle and freed in CloseHandle().
+    return TRUE;
+}
+
+BOOL FlushViewOfFile(const void*, size_t)
+{
+    return TRUE;
+}
+
 // ------------------------------------------------------------------ threading / sync
 HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL theManualReset, BOOL theInitialState, LPCSTR)
 {
-    AndroidEvent* anEvent = new AndroidEvent();
+    AndroidEventImpl* anEvent = new AndroidEventImpl();
     anEvent->mManualReset = theManualReset != FALSE;
     anEvent->mSignalled = theInitialState != FALSE;
     return (HANDLE)anEvent;
@@ -747,7 +949,7 @@ HANDLE CreateEventA(LPSECURITY_ATTRIBUTES, BOOL theManualReset, BOOL theInitialS
 
 BOOL SetEvent(HANDLE theEvent)
 {
-    AndroidEvent* anEvent = (AndroidEvent*)theEvent;
+    AndroidEventImpl* anEvent = (AndroidEventImpl*)theEvent;
     if (anEvent == nullptr)
     {
         return FALSE;
@@ -761,7 +963,7 @@ BOOL SetEvent(HANDLE theEvent)
 
 BOOL ResetEvent(HANDLE theEvent)
 {
-    AndroidEvent* anEvent = (AndroidEvent*)theEvent;
+    AndroidEventImpl* anEvent = (AndroidEventImpl*)theEvent;
     if (anEvent == nullptr)
     {
         return FALSE;
@@ -774,7 +976,7 @@ BOOL ResetEvent(HANDLE theEvent)
 
 DWORD WaitForSingleObject(HANDLE theObject, DWORD theMilliseconds)
 {
-    AndroidEvent* anEvent = (AndroidEvent*)theObject;
+    AndroidEventImpl* anEvent = (AndroidEventImpl*)theObject;
     if (anEvent == nullptr)
     {
         return WAIT_TIMEOUT;
@@ -1099,6 +1301,46 @@ BOOL DeleteObject(HGDIOBJ)
     return TRUE;
 }
 
+BOOL CreateCaret(HWND, HBITMAP, int, int)
+{
+    return TRUE;
+}
+
+BOOL SetCaretPos(int, int)
+{
+    return TRUE;
+}
+
+BOOL ShowCaret(HWND)
+{
+    return TRUE;
+}
+
+BOOL HideCaret(HWND)
+{
+    return TRUE;
+}
+
+BOOL DestroyCaret(void)
+{
+    return TRUE;
+}
+
+HANDLE GetCurrentThread(void)
+{
+    return (HANDLE)pthread_self();
+}
+
+int GetThreadPriority(HANDLE)
+{
+    return THREAD_PRIORITY_NORMAL;
+}
+
+BOOL SetThreadPriority(HANDLE, int)
+{
+    return TRUE;
+}
+
 // ------------------------------------------------------------------ critical sections
 void InitializeCriticalSection(LPCRITICAL_SECTION theSection)
 {
@@ -1178,6 +1420,103 @@ int stricmp(const char* theA, const char* theB)
 int strnicmp(const char* theA, const char* theB, size_t theCount)
 {
     return _strnicmp(theA, theB, theCount);
+}
+
+int strcmpi(const char* theA, const char* theB)
+{
+    return _stricmp(theA, theB);
+}
+
+int _strcmpi(const char* theA, const char* theB)
+{
+    return _stricmp(theA, theB);
+}
+
+int sscanf_s(const char* theBuffer, const char* theFormat, ...)
+{
+    va_list anArgs;
+    va_start(anArgs, theFormat);
+    int aResult = vsscanf(theBuffer, theFormat, anArgs);
+    va_end(anArgs);
+    return aResult;
+}
+
+char* strupr(char* theString)
+{
+    if (theString != nullptr)
+    {
+        for (char* p = theString; *p; p++)
+        {
+            *p = (char)toupper((unsigned char)*p);
+        }
+    }
+    return theString;
+}
+
+// MSVC 64-bit time CRT entry points.
+__time64_t _time64(__time64_t* theTime)
+{
+    time_t aNow = time(nullptr);
+    if (theTime != nullptr)
+    {
+        *theTime = (__time64_t)aNow;
+    }
+    return (__time64_t)aNow;
+}
+
+__time32_t _time32(__time32_t* theTime)
+{
+    time_t aNow = time(nullptr);
+    if (theTime != nullptr)
+    {
+        *theTime = (__time32_t)aNow;
+    }
+    return (__time32_t)aNow;
+}
+
+struct tm* _localtime64(const __time64_t* theTime)
+{
+    time_t aTime = (theTime != nullptr) ? (time_t)*theTime : time(nullptr);
+    return localtime(&aTime);
+}
+
+errno_t _localtime64_s(struct tm* theTm, const __time64_t* theTime)
+{
+    if (theTm == nullptr || theTime == nullptr)
+    {
+        return EINVAL;
+    }
+    time_t aTime = (time_t)*theTime;
+    if (localtime_r(&aTime, theTm) == nullptr)
+    {
+        return EINVAL;
+    }
+    return 0;
+}
+
+errno_t _gmtime64_s(struct tm* theTm, const __time64_t* theTime)
+{
+    if (theTm == nullptr || theTime == nullptr)
+    {
+        return EINVAL;
+    }
+    time_t aTime = (time_t)*theTime;
+    if (gmtime_r(&aTime, theTm) == nullptr)
+    {
+        return EINVAL;
+    }
+    return 0;
+}
+
+char* _ctime64(const __time64_t* theTime)
+{
+    time_t aTime = (theTime != nullptr) ? (time_t)*theTime : time(nullptr);
+    return ctime(&aTime);
+}
+
+double _difftime64(__time64_t theT1, __time64_t theT0)
+{
+    return (double)(theT1 - theT0);
 }
 
 char* _itoa(int theValue, char* theBuffer, int theRadix)
@@ -1282,6 +1621,579 @@ int _access(const char* thePath, int)
 int _wtoi(const wchar_t* theString)
 {
     return theString != nullptr ? (int)wcstol(theString, nullptr, 10) : 0;
+}
+
+char* _getcwd(char* theBuffer, int theMaxLen)
+{
+    return getcwd(theBuffer, (size_t)theMaxLen);
+}
+
+char* _strtime(char* theBuffer)
+{
+    time_t aNow = time(nullptr);
+    struct tm aTm;
+    localtime_r(&aNow, &aTm);
+    strftime(theBuffer, 9, "%H:%M:%S", &aTm);
+    return theBuffer;
+}
+
+int vsnwprintf(wchar_t* theBuffer, size_t theCount, const wchar_t* theFormat, va_list theArgs)
+{
+    return vswprintf(theBuffer, theCount, theFormat, theArgs);
+}
+
+
+// ---------------------------------------------------------------------------
+// Win32 application layer (window messages, GDI, dialogs, clipboard, ...)
+// ---------------------------------------------------------------------------
+// The game creates and renders its window through SDL3 (LawnApp::MakeWindow),
+// so nothing below is on the Android hot path: these are safe no-ops that keep
+// the unchanged Win32 framework sources compiling and let stray calls fail
+// gracefully instead of crashing.
+
+HBRUSH gAndroidFakeBrush = nullptr;
+
+HDC GetDC(HWND)
+{
+    return nullptr;
+}
+
+int ReleaseDC(HWND, HDC)
+{
+    return 1;
+}
+
+HDC BeginPaint(HWND, LPPAINTSTRUCT thePaint)
+{
+    if (thePaint != nullptr)
+    {
+        memset(thePaint, 0, sizeof(*thePaint));
+    }
+    return nullptr;
+}
+
+BOOL EndPaint(HWND, const PAINTSTRUCT*)
+{
+    return TRUE;
+}
+
+HGDIOBJ SelectObject(HDC, HGDIOBJ theObject)
+{
+    return theObject;
+}
+
+BOOL DeleteDC(HDC)
+{
+    return TRUE;
+}
+
+HDC CreateCompatibleDC(HDC)
+{
+    return nullptr;
+}
+
+HBITMAP CreateDIBSection(HDC, const BITMAPINFO*, UINT, void** theBits, HANDLE, DWORD)
+{
+    if (theBits != nullptr)
+    {
+        *theBits = nullptr;
+    }
+    return nullptr;
+}
+
+int GetDeviceCaps(HDC, int theIndex)
+{
+    // LOGPIXELSY (88) is the only value the framework asks for in practice.
+    return (theIndex == 88) ? 96 : 0;
+}
+
+int MulDiv(int theNumber, int theNumerator, int theDenominator)
+{
+    if (theDenominator == 0)
+    {
+        return 0;
+    }
+    return (int)(((int64_t)theNumber * theNumerator) / theDenominator);
+}
+
+int GetObjectA(HGDIOBJ, int theSize, LPVOID theObject)
+{
+    if (theObject != nullptr && theSize > 0)
+    {
+        memset(theObject, 0, (size_t)theSize);
+    }
+    return 0;
+}
+
+HGDIOBJ GetStockObject(int)
+{
+    return nullptr;
+}
+
+HFONT CreateFontA(int, int, int, int, int, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, LPCSTR)
+{
+    return nullptr;
+}
+
+HFONT CreateFontIndirectA(const LOGFONTA*)
+{
+    return nullptr;
+}
+
+BOOL GetTextMetricsA(HDC, LPTEXTMETRICA theMetrics)
+{
+    if (theMetrics != nullptr)
+    {
+        memset(theMetrics, 0, sizeof(*theMetrics));
+        theMetrics->tmHeight = 12;
+        theMetrics->tmAscent = 10;
+        theMetrics->tmDescent = 2;
+    }
+    return TRUE;
+}
+
+BOOL GetTextExtentPoint32A(HDC, LPCSTR theString, int theCount, LPSIZE theSize)
+{
+    if (theSize != nullptr)
+    {
+        theSize->cx = (theCount > 0) ? theCount * 6 : 0;
+        theSize->cy = 12;
+    }
+    (void)theString;
+    return TRUE;
+}
+
+BOOL GetTextExtentPoint32W(HDC, LPCWSTR theString, int theCount, LPSIZE theSize)
+{
+    return GetTextExtentPoint32A(nullptr, nullptr, theCount, theSize);
+}
+
+int SetBkMode(HDC, int)
+{
+    return 1;
+}
+
+COLORREF SetTextColor(HDC, COLORREF theColor)
+{
+    return theColor;
+}
+
+COLORREF SetBkColor(HDC, COLORREF theColor)
+{
+    return theColor;
+}
+
+BOOL TextOutA(HDC, int, int, LPCSTR, int)
+{
+    return TRUE;
+}
+
+BOOL Rectangle(HDC, int, int, int, int)
+{
+    return TRUE;
+}
+
+BOOL FillRect(HDC, const RECT*, HBRUSH)
+{
+    return TRUE;
+}
+
+int IntersectClipRect(HDC, int, int, int, int)
+{
+    return 1;
+}
+
+BOOL GdiFlush(void)
+{
+    return TRUE;
+}
+
+int GetDlgCtrlID(HWND)
+{
+    return 0;
+}
+
+HWND CreateWindowExA(DWORD, LPCSTR, LPCSTR, DWORD, int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID)
+{
+    return nullptr;
+}
+
+BOOL DestroyWindow(HWND)
+{
+    return TRUE;
+}
+
+LRESULT DefWindowProcA(HWND, UINT, WPARAM, LPARAM theParam)
+{
+    return (LRESULT)theParam;
+}
+
+BOOL EnumWindows(WNDENUMPROC, LPARAM)
+{
+    return TRUE;
+}
+
+BOOL EnumChildWindows(HWND, WNDENUMPROC, LPARAM)
+{
+    return TRUE;
+}
+
+int GetClassNameA(HWND, LPSTR theClassName, int theMaxCount)
+{
+    if (theClassName != nullptr && theMaxCount > 0)
+    {
+        theClassName[0] = 0;
+    }
+    return 0;
+}
+
+HWND GetDlgItem(HWND, int)
+{
+    return nullptr;
+}
+
+BOOL EndDialog(HWND, INT_PTR)
+{
+    return TRUE;
+}
+
+BOOL MoveWindow(HWND, int, int, int, int, BOOL)
+{
+    return TRUE;
+}
+
+HWND SetParent(HWND theChild, HWND)
+{
+    return theChild;
+}
+
+int MapWindowPoints(HWND, HWND, LPPOINT, UINT)
+{
+    return 0;
+}
+
+HWND WindowFromPoint(POINT)
+{
+    return nullptr;
+}
+
+BOOL IsChild(HWND, HWND)
+{
+    return FALSE;
+}
+
+BOOL IsIconic(HWND)
+{
+    return FALSE;
+}
+
+UINT_PTR SetTimer(HWND, UINT_PTR theId, UINT, void*)
+{
+    return theId;
+}
+
+BOOL KillTimer(HWND, UINT_PTR)
+{
+    return TRUE;
+}
+
+UINT RegisterWindowMessageA(LPCSTR)
+{
+    return 0xC000;
+}
+
+HANDLE CreateMutexA(LPSECURITY_ATTRIBUTES, BOOL, LPCSTR)
+{
+    static int sMutex;
+    return (HANDLE)&sMutex;
+}
+
+DWORD GetMessagePos(void)
+{
+    return 0;
+}
+
+LPSTR GetCommandLineA(void)
+{
+    static char sCommandLine[] = "PlantsVsZombies.exe";
+    return sCommandLine;
+}
+
+UINT GetWindowsDirectoryA(LPSTR theBuffer, UINT theSize)
+{
+    (void)theSize;
+    if (theBuffer != nullptr)
+    {
+        strncpy(theBuffer, gAppDir, theSize - 1);
+        theBuffer[theSize - 1] = 0;
+    }
+    return (UINT)strlen(gAppDir);
+}
+
+BOOL SystemParametersInfoA(UINT theAction, UINT, PVOID theParam, UINT)
+{
+    if (theAction == SPI_GETWORKAREA && theParam != nullptr)
+    {
+        RECT* aRect = (RECT*)theParam;
+        aRect->left = 0;
+        aRect->top = 0;
+        aRect->right = 1920;
+        aRect->bottom = 1080;
+    }
+    return TRUE;
+}
+
+LONG ChangeDisplaySettingsA(DEVMODEA*, DWORD)
+{
+    return DISP_CHANGE_SUCCESSFUL;
+}
+
+BOOL GetVersionExA(LPOSVERSIONINFOA theInfo)
+{
+    // Report a modern Windows so every legacy "is this Win9x/Vista" check is
+    // false without crashing.
+    if (theInfo != nullptr)
+    {
+        theInfo->dwMajorVersion = 10;
+        theInfo->dwMinorVersion = 0;
+        theInfo->dwBuildNumber = 19045;
+        theInfo->dwPlatformId = VER_PLATFORM_WIN32_NT;
+    }
+    return TRUE;
+}
+
+ATOM RegisterClassA(const WNDCLASSA*)
+{
+    return 1;
+}
+
+BOOL UnregisterClassA(LPCSTR, HINSTANCE)
+{
+    return TRUE;
+}
+
+LONG GetWindowLongA(HWND, int)
+{
+    return 0;
+}
+
+LONG SetWindowLongA(HWND, int, LONG theValue)
+{
+    return theValue;
+}
+
+HWND GetParent(HWND)
+{
+    return nullptr;
+}
+
+BOOL EnableWindow(HWND, BOOL)
+{
+    return TRUE;
+}
+
+int GetKeyState(int)
+{
+    return 0;
+}
+
+HICON LoadIconA(HINSTANCE, LPCSTR)
+{
+    return nullptr;
+}
+
+BOOL DestroyCursor(HCURSOR)
+{
+    return TRUE;
+}
+
+INT_PTR SendDlgItemMessageA(HWND, int, UINT, WPARAM, LPARAM)
+{
+    return 0;
+}
+
+BOOL OpenClipboard(HWND)
+{
+    return FALSE;
+}
+
+BOOL CloseClipboard(void)
+{
+    return TRUE;
+}
+
+BOOL EmptyClipboard(void)
+{
+    return TRUE;
+}
+
+HANDLE SetClipboardData(UINT, HANDLE theHandle)
+{
+    return theHandle;
+}
+
+HANDLE GetClipboardData(UINT)
+{
+    return nullptr;
+}
+
+BOOL IsClipboardFormatAvailable(UINT)
+{
+    return FALSE;
+}
+
+HGLOBAL GlobalAlloc(UINT theFlags, size_t theBytes)
+{
+    void* aBlock = (theFlags & GMEM_ZEROINIT) ? calloc(1, theBytes) : malloc(theBytes);
+    return (HGLOBAL)aBlock;
+}
+
+HGLOBAL GlobalFree(HGLOBAL theBlock)
+{
+    free(theBlock);
+    return nullptr;
+}
+
+LPVOID GlobalLock(HGLOBAL theBlock)
+{
+    return (LPVOID)theBlock;
+}
+
+BOOL GlobalUnlock(HGLOBAL)
+{
+    return TRUE;
+}
+
+HRSRC FindResourceA(HMODULE, LPCSTR, LPCSTR)
+{
+    return nullptr;
+}
+
+HGLOBAL LoadResource(HMODULE, HRSRC)
+{
+    return nullptr;
+}
+
+DWORD SizeofResource(HMODULE, HRSRC)
+{
+    return 0;
+}
+
+LPVOID LockResource(HGLOBAL theResource)
+{
+    return (LPVOID)theResource;
+}
+
+HINSTANCE ShellExecuteA(HWND, LPCSTR, LPCSTR theFile, LPCSTR, LPCSTR, INT)
+{
+    __android_log_print(ANDROID_LOG_INFO, "PvzAndroid", "ShellExecute(%s) ignored on Android",
+        theFile != nullptr ? theFile : "(null)");
+    return nullptr;
+}
+
+HRESULT CoInitialize(LPVOID)
+{
+    return S_OK;
+}
+
+void CoUninitialize(void)
+{
+}
+
+LPTOP_LEVEL_EXCEPTION_FILTER SetUnhandledExceptionFilter(LPTOP_LEVEL_EXCEPTION_FILTER)
+{
+    // SEH does not exist on Android; the crash file path is SEHCatcher_stub.cpp.
+    return nullptr;
+}
+
+LONG RegEnumKeyA(HKEY, DWORD, LPSTR, DWORD)
+{
+    return ERROR_NO_MORE_ITEMS;
+}
+
+BOOL EnumDisplaySettingsA(LPCSTR, DWORD, DEVMODEA* theMode)
+{
+    if (theMode != nullptr)
+    {
+        memset(theMode, 0, sizeof(*theMode));
+        theMode->dmSize = sizeof(DEVMODEA);
+        theMode->dmPelsWidth = 1920;
+        theMode->dmPelsHeight = 1080;
+        theMode->dmBitsPerPel = 32;
+        theMode->dmDisplayFrequency = 60;
+    }
+    return TRUE;
+}
+
+LONG SetWindowLongW(HWND theWnd, int theIndex, LONG theValue)
+{
+    return SetWindowLongA(theWnd, theIndex, theValue);
+}
+
+BOOL PlaySoundA(LPCSTR theSound, HMODULE, DWORD)
+{
+    (void)theSound;
+    // Silent audio on Android (M1); the game's sound manager is stubbed too.
+    return FALSE;
+}
+
+int MultiByteToWideChar(UINT theCodePage, DWORD, LPCSTR theMultiByte, int theMultiByteLen,
+    LPWSTR theWideChar, int theWideCharLen)
+{
+    (void)theCodePage;
+    if (theMultiByte == nullptr)
+    {
+        return 0;
+    }
+    if (theMultiByteLen < 0)
+    {
+        theMultiByteLen = (int)strlen(theMultiByte) + 1;
+    }
+    if (theWideCharLen == 0)
+    {
+        return theMultiByteLen;
+    }
+    int aWritten = 0;
+    for (int i = 0; i < theMultiByteLen && aWritten < theWideCharLen; i++)
+    {
+        theWideChar[aWritten++] = (WCHAR)(unsigned char)theMultiByte[i];
+    }
+    return aWritten;
+}
+
+int WideCharToMultiByte(UINT theCodePage, DWORD, LPCWSTR theWideChar, int theWideCharLen,
+    LPSTR theMultiByte, int theMultiByteLen, LPCSTR, BOOL* theUsedDefaultChar)
+{
+    (void)theCodePage;
+    if (theUsedDefaultChar != nullptr)
+    {
+        *theUsedDefaultChar = FALSE;
+    }
+    if (theWideChar == nullptr)
+    {
+        return 0;
+    }
+    if (theWideCharLen < 0)
+    {
+        theWideCharLen = (int)wcslen(theWideChar) + 1;
+    }
+    if (theMultiByteLen == 0)
+    {
+        return theWideCharLen;
+    }
+    int aWritten = 0;
+    for (int i = 0; i < theWideCharLen && aWritten < theMultiByteLen; i++)
+    {
+        theMultiByte[aWritten++] = (char)(theWideChar[i] & 0xFF);
+    }
+    return aWritten;
+}
+
+INT_PTR DialogBoxIndirectParamA(HINSTANCE, LPDLGTEMPLATE, HWND, DLGPROC, LPARAM)
+{
+    // No Win32 dialogs on Android; the framework draws its own widget UI.  This
+    // only backs a debug demo-marker dialog on Windows.
+    return -1;
 }
 
 } // extern "C"

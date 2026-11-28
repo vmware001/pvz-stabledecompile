@@ -39,7 +39,7 @@ int	Image::GetHeight()
 	return mHeight;
 }
 
-unsigned long* Image::GetBits()
+ulong* Image::GetBits()
 {
 	return mBits;
 }
@@ -124,8 +124,8 @@ Image* GetPNGImage(const SexyString& theFileName)
 	png_set_bgr(png_ptr);
 
 //	int aNumBytes = png_get_rowbytes(png_ptr, info_ptr) * height / 4;
-	unsigned long* aBits = new unsigned long[width*height];
-	unsigned long* anAddr = aBits;
+	ulong* aBits = new ulong[width*height];
+	ulong* anAddr = aBits;
 	for (int i = 0; i < height; i++)
 	{
 		png_read_rows(png_ptr, (png_bytepp) &anAddr, NULL, 1);
@@ -202,7 +202,7 @@ Image* GetTGAImage(const SexyString& theFileName)
 
 	anImage->mWidth = anImageWidth;
 	anImage->mHeight = anImageHeight;
-	anImage->mBits = new unsigned long[anImageWidth*anImageHeight];
+	anImage->mBits = new ulong[anImageWidth*anImageHeight];
 
 	p_fread(anImage->mBits, 4, anImage->mWidth*anImage->mHeight, aTGAFile);
 
@@ -413,7 +413,7 @@ Image* GetGIFImage(const SexyString& theFileName)
 		p_fread(&flag, sizeof(char), 1, fp);  // ¶ÁÈ¡Ö¡±êÖ¾µÄÑ¹Ëõ×Ö½Ú
 
 		colors = !BitSet(flag, 0x80) ? global_colors : 1 << ((flag & 0x07) + 1);  // ÅÐ¶ÏÊ¹ÓÃÈ«¾ÖÑÕÉ«ÁÐ±í»òÊ¹ÓÃ¾Ö²¿ÑÕÉ«ÁÐ±í£¬²¢È¡µÃÁÐ±í´óÐ¡
-		unsigned long* colortable = new unsigned long[colors];  // ÉêÇëÑÕÉ«ÁÐ±í
+		ulong* colortable = new ulong[colors];  // ÉêÇëÑÕÉ«ÁÐ±í
 
 		interlaced = BitSet(flag, 0x40);  // µ±Ç°Ö¡Í¼ÏñÊý¾Ý´æ´¢·½Ê½£¬Îª 1 ±íÊ¾½»Ö¯Ë³Ðò´æ´¢£¬0 ±íÊ¾Ë³Ðò´æ´¢
 
@@ -576,7 +576,7 @@ Image* GetGIFImage(const SexyString& theFileName)
 		pass = 0;
 		top_stack = pixel_stack;
 
-		unsigned long* aBits = new unsigned long[width * height];
+		ulong* aBits = new ulong[width * height];
 
 		register unsigned char* c = NULL;
 
@@ -587,7 +587,7 @@ Image* GetGIFImage(const SexyString& theFileName)
 			//break;
 			//indexes=GetIndexes(image);
 
-			unsigned long* q = aBits + offset * width;
+			ulong* q = aBits + offset * width;
 
 
 
@@ -834,7 +834,7 @@ bool ImageLib::WriteJPEGImage(const SexyString& theFileName, Image* theImage)
 
 	unsigned char* aTempBuffer = new unsigned char[row_stride];
 
-	unsigned long* aSrcPtr = theImage->mBits;
+	ulong* aSrcPtr = theImage->mBits;
 
 	for (int aRow = 0; aRow < theImage->mHeight; aRow++)
 	{
@@ -842,7 +842,7 @@ bool ImageLib::WriteJPEGImage(const SexyString& theFileName, Image* theImage)
 
 		for (int aCol = 0; aCol < theImage->mWidth; aCol++)
 		{
-			unsigned long src = *(aSrcPtr++);
+			ulong src = *(aSrcPtr++);
 
 			*aDest++ = (src >> 16) & 0xFF;
 			*aDest++ = (src >>  8) & 0xFF;
@@ -1020,7 +1020,7 @@ bool ImageLib::WriteBMPImage(const SexyString& theFileName, Image* theImage)
 
 	fwrite(&aFileHeader,sizeof(aFileHeader),1,aFile);
 	fwrite(&aHeader,sizeof(aHeader),1,aFile);
-	DWORD *aRow = theImage->mBits + (theImage->mHeight-1)*theImage->mWidth;
+	ulong *aRow = theImage->mBits + (theImage->mHeight-1)*theImage->mWidth;
 	int aRowSize = theImage->mWidth*4;
 	for (int i=0; i<theImage->mHeight; i++, aRow-=theImage->mWidth)
 		fwrite(aRow,4,theImage->mWidth,aFile);
@@ -1159,8 +1159,8 @@ Image* GetJPEGImage(const SexyString& theFileName)
 	unsigned char** buffer = (*cinfo.mem->alloc_sarray)
 		((j_common_ptr) &cinfo, JPOOL_IMAGE, row_stride, 1);
 
-	unsigned long* aBits = new unsigned long[cinfo.output_width*cinfo.output_height];
-	unsigned long* q = aBits;
+	ulong* aBits = new ulong[cinfo.output_width*cinfo.output_height];
+	ulong* q = aBits;
 
 	if (cinfo.output_components==1)
 	{
@@ -1273,7 +1273,7 @@ Image* GetJPEG2000Image(const std::string& theFileName)
 	Image *anImage = new Image;
 	anImage->mWidth = aMaxWidth;
 	anImage->mHeight = aMaxHeight;
-	anImage->mBits = new unsigned long[aMaxWidth * aMaxHeight];
+	anImage->mBits = new ulong[aMaxWidth * aMaxHeight];
 	memset(anImage->mBits,0,aMaxWidth * aMaxHeight*4);
 
 	int aColorModel = jas_image_clrspc(aJasImage);
@@ -1309,7 +1309,7 @@ Image* GetJPEG2000Image(const std::string& theFileName)
 			return NULL;
 		}
 
-		unsigned long* destRow = anImage->mBits + yorig*numVSteps*anImage->GetWidth() + xorig*numHSteps;
+		ulong* destRow = anImage->mBits + yorig*numVSteps*anImage->GetWidth() + xorig*numHSteps;
 
 		// color model
 		int aComponentType = jas_image_cmpttype(aJasImage,i);
@@ -1335,7 +1335,7 @@ Image* GetJPEG2000Image(const std::string& theFileName)
 				return NULL;			
 			}
 
-			unsigned long* dest = destRow;
+			ulong* dest = destRow;
 			for (int x=0; x<numHSteps; x++)
 			{
 				int aVal = jas_matrix_getv(aMatrix,x);
@@ -1344,10 +1344,10 @@ Image* GetJPEG2000Image(const std::string& theFileName)
 
 				aVal <<= aShift;
 
-				unsigned long *destRowWriter = dest;
+				ulong *destRowWriter = dest;
 				for (int j=0; j<vstep; j++)
 				{
-					unsigned long *destWriter = destRowWriter;
+					ulong *destWriter = destRowWriter;
 					for (int k=0; k<hstep; k++)
 						*destWriter++ |= aVal;
 
@@ -1372,7 +1372,7 @@ Image* GetJPEG2000Image(const std::string& theFileName)
 	if (aNumComponents < 4) // add 255 alpha
 	{
 		int aSize = anImage->GetWidth()*anImage->GetHeight();
-		unsigned long *dest = anImage->mBits;
+		ulong *dest = anImage->mBits;
 		for (i=0; i<aSize; i++)
 			*dest++ |= 0xff000000;
 	}
@@ -1506,7 +1506,7 @@ Image* GetJPEG2000Image(const SexyString& theFileName)
 
 		(*fJ2K_GetResolutionDimensions)(aJ2KImage, 0, &aWidth, &aHeight);
 		
-		unsigned long* aBuffer = new unsigned long[aWidth*aHeight];
+		ulong* aBuffer = new ulong[aWidth*aHeight];
 		if (aBuffer == NULL)
 		{
 			(*fJ2K_Close)(aJ2KImage);
@@ -1532,8 +1532,8 @@ Image* GetJPEG2000Image(const SexyString& theFileName)
 		anImage->mHeight = aHeight;
 		if (gIgnoreJPEG2000Alpha)
 		{
-			DWORD *aPtr = anImage->mBits;
-			DWORD *anEnd = aPtr+anImage->mWidth*anImage->mHeight;
+			ulong *aPtr = anImage->mBits;
+			ulong *anEnd = aPtr+anImage->mWidth*anImage->mHeight;
 			for (; aPtr!=anEnd; ++aPtr)
 				*aPtr |= 0xFF000000;
 		}
@@ -1614,8 +1614,8 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 			if ((anImage->mWidth == anAlphaImage->mWidth) &&
 				(anImage->mHeight == anAlphaImage->mHeight))
 			{
-				//unsigned long* aBits1 = anImage->mBits;
-				//unsigned long* aBits2 = anAlphaImage->mBits;
+				//ulong* aBits1 = anImage->mBits;
+				//ulong* aBits2 = anAlphaImage->mBits;
 				//int aSize = anImage->mWidth*anImage->mHeight;
 
 				/*for (int i = 0; i < aSize; i++)
@@ -1627,8 +1627,8 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 
 				for (int y = 0; y < anImage->mHeight; y++)
 				{
-					unsigned long* dest = anImage->mBits + y * anImage->mWidth;
-					unsigned long* src = anAlphaImage->mBits + y * anAlphaImage->mWidth;
+					ulong* dest = anImage->mBits + y * anImage->mWidth;
+					ulong* src = anAlphaImage->mBits + y * anAlphaImage->mWidth;
 
 					for (int x = 0; x < anImage->mWidth; x++)
 					{
@@ -1644,7 +1644,7 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 		{
 			anImage = anAlphaImage;
 
-			/*unsigned long* aBits1 = anImage->mBits;
+			/*ulong* aBits1 = anImage->mBits;
 
 			int aSize = anImage->mWidth*anImage->mHeight;
 			for (int i = 0; i < aSize; i++)
@@ -1655,7 +1655,7 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 
 			for (int y = 0; y < anImage->mHeight; y++)
 			{
-				unsigned long* dest = anImage->mBits + y * anImage->mWidth;
+				ulong* dest = anImage->mBits + y * anImage->mWidth;
 
 				for (int x = 0; x < anImage->mWidth; x++)
 				{
@@ -1668,7 +1668,7 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 			const int aColor = gAlphaComposeColor;
 			anImage = anAlphaImage;
 
-			/*unsigned long* aBits1 = anImage->mBits;
+			/*ulong* aBits1 = anImage->mBits;
 
 			int aSize = anImage->mWidth*anImage->mHeight;
 			for (int i = 0; i < aSize; i++)
@@ -1679,7 +1679,7 @@ Image* ImageLib::GetImage(const SexyString& theFilename, bool lookForAlphaImage)
 
 			for (int y = 0; y < anImage->mHeight; y++)
 			{
-				unsigned long* dest = anImage->mBits + y * anImage->mWidth;
+				ulong* dest = anImage->mBits + y * anImage->mWidth;
 
 				for (int x = 0; x < anImage->mWidth; x++)
 				{

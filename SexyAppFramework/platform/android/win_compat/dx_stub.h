@@ -14,6 +14,10 @@ typedef struct IDirectDrawClipper* LPDIRECTDRAWCLIPPER;
 typedef struct IDirectDrawPalette* LPDIRECTDRAWPALETTE;
 
 typedef struct IDirect3D* LPDIRECT3D;
+typedef struct IDirect3D7* LPDIRECT3D7;
+typedef struct IDirect3DDevice7* LPDIRECT3DDEVICE7;
+typedef struct IDirect3DVertexBuffer7* LPDIRECT3DVERTEXBUFFER7;
+typedef struct IDirectDrawSurface7* LPDIRECTDRAWSURFACE7;
 typedef struct IDirect3D8* LPDIRECT3D8;
 typedef struct IDirect3DDevice8* LPDIRECT3DDEVICE8;
 typedef struct IDirect3DDevice8* LPDIRECT3DDEVICE;
@@ -40,6 +44,36 @@ typedef struct _DDSURFACEDESC
     LPVOID lpSurface;
     DWORD dwRefreshRate;
 } DDSURFACEDESC, *LPDDSURFACEDESC;
+
+// DirectDraw 7 surface description (the fields the graphics headers touch).
+typedef struct _DDSURFACEDESC2
+{
+    DWORD dwSize;
+    DWORD dwFlags;
+    DWORD dwHeight;
+    DWORD dwWidth;
+    union { LONG lPitch; DWORD dwLinearSize; };
+    DWORD dwBackBufferCount;
+    union { DWORD dwMipMapCount; DWORD dwRefreshRate; };
+    DWORD dwAlphaBitDepth;
+    DWORD dwReserved;
+    LPVOID lpSurface;
+    DWORD ddckCKDestBltLow;
+    DWORD ddckCKDestBltHigh;
+    DWORD ddckCKDestOverlayLow;
+    DWORD ddckCKDestOverlayHigh;
+    DWORD dwEmptyFaceColor;
+} DDSURFACEDESC2, *LPDDSURFACEDESC2;
+
+typedef struct _D3DVIEWPORT7
+{
+    DWORD dwX;
+    DWORD dwY;
+    DWORD dwWidth;
+    DWORD dwHeight;
+    float dvMinZ;
+    float dvMaxZ;
+} D3DVIEWPORT7, *LPD3DVIEWPORT7;
 
 typedef struct _DDSCAPS
 {
@@ -137,6 +171,8 @@ typedef DWORD D3DFORMAT;
 typedef DWORD D3DDEVTYPE;
 typedef DWORD D3DRESOURCETYPE;
 
+#ifndef _WAVEFORMATEX_
+#define _WAVEFORMATEX_
 typedef struct tagWAVEFORMATEX
 {
     WORD wFormatTag;
@@ -147,6 +183,8 @@ typedef struct tagWAVEFORMATEX
     WORD wBitsPerSample;
     WORD cbSize;
 } WAVEFORMATEX, *LPWAVEFORMATEX;
+typedef const WAVEFORMATEX* LPCWAVEFORMATEX;
+#endif
 
 typedef struct _DSBUFFERDESC
 {
@@ -166,3 +204,19 @@ typedef struct _DDSCAPS2
     DWORD dwCaps4;
     DWORD dwVolumeDepth;
 } DDSCAPS2;
+
+#ifdef __cplusplus
+// The framework touches two IDirectDraw methods in dead-at-runtime code paths
+// (window mode switches); give the stub type just those methods.
+struct IDirectDraw
+{
+    HRESULT RestoreDisplayMode() { return 0; }
+    HRESULT FlipToGDISurface() { return 0; }
+    HRESULT SetDisplayMode(DWORD, DWORD, DWORD) { return 0; }
+    HRESULT SetCooperativeLevel(HWND, DWORD) { return 0; }
+    HRESULT GetCaps(void*, void*) { return 0; }
+    HRESULT CreatePalette(DWORD, void*, void**, void*) { return 0; }
+    HRESULT CreateSurface(void*, void**, void*) { return 0; }
+    HRESULT GetDisplayMode(void*) { return 0; }
+};
+#endif

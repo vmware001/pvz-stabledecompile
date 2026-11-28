@@ -36,6 +36,9 @@
 #include "AutoCrit.h"
 #include "Debug.h"
 #include "../PakLib/PakInterface.h"
+#ifdef __ANDROID__
+#include "platform/android/PortableAudio.h"
+#endif
 #include <string>
 #include <shlobj.h>
 #include <windows.h>
@@ -156,7 +159,7 @@ void* GetSHGetFolderPath(const SexyChar* theDLL, HMODULE* theMod)
 	}	
 
 	*theMod = aMod;
-	return aFunc;
+	return (void*)aFunc;
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -1124,6 +1127,13 @@ bool SexyAppBase::OpenURL(const SexyString& theURL, bool shutdownOnOpen)
 
 SexyString SexyAppBase::GetProductVersion(const SexyString& thePath)
 {	
+#ifdef __ANDROID__
+	// No version.dll / GetFileVersionInfo API on Android.  The product version
+	// is only used for logs and the (Windows-only) auto-update request, so an
+	// empty string is enough.
+	(void)thePath;
+	return _S("");
+#else
 	// Dynamically Load Version.dll
 #ifdef _USE_WIDE_STRING
 	typedef DWORD(APIENTRY* GetFileVersionInfoSizeFunc)(LPWSTR lptstrFilename, LPDWORD lpdwHandle);
@@ -1185,6 +1195,7 @@ SexyString SexyAppBase::GetProductVersion(const SexyString& thePath)
 	}
 
 	return aProductVersion;
+#endif // __ANDROID__
 }
 
 void SexyAppBase::WaitForLoadingThread()
@@ -1270,7 +1281,7 @@ void SexyAppBase::DumpProgramInfo()
 	ImageLib::Image anImageLibImage;
 	anImageLibImage.mWidth = aThumbWidth;
 	anImageLibImage.mHeight = aThumbHeight;
-	anImageLibImage.mBits = new unsigned long[aThumbWidth*aThumbHeight];	
+	anImageLibImage.mBits = new ulong[aThumbWidth*aThumbHeight];	
 
 	typedef std::multimap<int, MemoryImage*, std::greater<int> > SortedImageMap;
 
@@ -6544,12 +6555,19 @@ bool SexyAppBase::ChangeDirHook(const char *theIntendedPath)
 
 MusicInterface* SexyAppBase::CreateMusicInterface(HWND theWindow)
 {
+#ifdef __ANDROID__
+	// Silent stub; the real BASS/FMod backends are Windows-only.  The concrete
+	// class is BassMusicInterface because Lawn/System/Music.cpp casts to it.
+	(void)theWindow;
+	return new BassMusicInterface(mInvisHWnd);
+#else
 	if (mNoSoundNeeded)
 		return new MusicInterface;
 	else if (mWantFMod)
 		return new FModMusicInterface(mInvisHWnd);
 	else 
 		return new BassMusicInterface(mInvisHWnd);
+#endif
 }
 
 void SexyAppBase::InitPropertiesHook()
@@ -6567,6 +6585,10 @@ void SexyAppBase::Init()
 	if (mShutdown)
 		return;
 
+#ifdef __ANDROID__
+	// DirectDraw/DirectSound are Windows-only; the Android build renders through
+	// SDL3 and ships a silent sound manager, so this check must be skipped.
+#else
 	if (/*gDDrawDLL==NULL ||*/ gDSoundDLL==NULL)
 	{
 		MessageBox(NULL, 
@@ -6575,6 +6597,7 @@ void SexyAppBase::Init()
 						MB_OK | MB_ICONERROR);
 		DoExit(0);
 	}	
+#endif // __ANDROID__
 
 	InitPropertiesHook();
 	ReadFromRegistry();	
@@ -6829,7 +6852,11 @@ void SexyAppBase::Init()
 	}
 
 	if (mSoundManager == NULL)		
+#ifdef __ANDROID__
+		mSoundManager = AndroidCreateSoundManager();
+#else
 		mSoundManager = new DSoundManager(mNoSoundNeeded?NULL:mHWnd, mWantFMod);
+#endif
 
 	SetSfxVolume(mSfxVolume);
 	

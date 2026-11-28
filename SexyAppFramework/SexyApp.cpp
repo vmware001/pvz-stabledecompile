@@ -321,7 +321,7 @@ bool SexyApp::OpenHTMLTemplate(const std::string& theTemplateFile, const Defines
 		FindClose(aHandle);
 	}
 
-	mkdir("temp");
+	_mkdir("temp");
 
 	std::string anOutFilename = StrFormat("temp\\tpl%04d.html", rand()%10000);
 

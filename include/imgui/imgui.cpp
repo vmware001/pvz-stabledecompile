@@ -15685,8 +15685,12 @@ static void ImGui::UpdateViewportsNewFrame()
 #if defined(_WIN32) && !defined(IMGUI_DISABLE_WIN32_FUNCTIONS) && !defined(IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS)
 
 #ifdef _MSC_VER
+#if defined(_MSC_VER)
 #pragma comment(lib, "user32")
+#endif
+#if defined(_MSC_VER)
 #pragma comment(lib, "kernel32")
+#endif
 #endif
 
 // Win32 clipboard implementation
@@ -15826,7 +15830,9 @@ static void Platform_SetClipboardTextFn_DefaultImpl(ImGuiContext* ctx, const cha
 #ifdef _WIN32
 #include <shellapi.h>   // ShellExecuteA()
 #ifdef _MSC_VER
+#if defined(_MSC_VER)
 #pragma comment(lib, "shell32")
+#endif
 #endif
 static bool Platform_OpenInShellFn_DefaultImpl(ImGuiContext*, const char* path)
 {
@@ -15873,7 +15879,9 @@ static bool Platform_OpenInShellFn_DefaultImpl(ImGuiContext*, const char*) { ret
 
 #include <imm.h>
 #ifdef _MSC_VER
+#if defined(_MSC_VER)
 #pragma comment(lib, "imm32")
+#endif
 #endif
 
 static void Platform_SetImeDataFn_DefaultImpl(ImGuiContext*, ImGuiViewport* viewport, ImGuiPlatformImeData* data)

@@ -101,7 +101,12 @@ typedef std::string			SexyString;
 #define sexy_stricmp        _stricmp	
 #define sexyfopen			fopen
 #define sexychdir			chdir
+#ifdef __ANDROID__
+// POSIX mkdir() needs a mode argument; win_compat provides the MSVC _mkdir().
+#define sexymkdir			_mkdir
+#else
 #define sexymkdir			mkdir
+#endif
 #define sexysprintf			sprintf
 #define sexy_strtime		_strtime
 #define sexyfprintf			fprintf
@@ -124,7 +129,13 @@ typedef std::string			SexyString;
 typedef unsigned char uchar;
 typedef unsigned short ushort;
 typedef unsigned int uint;
+#ifdef __ANDROID__
+// Windows(*) long is 32-bit; on LP64 Android a plain `unsigned long` would be
+// 64 bits and break the many DWORD<->ulong conversions in the framework.
+typedef unsigned int ulong;
+#else
 typedef unsigned long ulong;
+#endif
 typedef __int64 int64;
 
 typedef std::map<std::string, std::string>		DefinesMap;

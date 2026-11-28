@@ -374,7 +374,7 @@ void ZenGarden::AddPottedPlant(PottedPlant* thePottedPlant)
     PottedPlant* aPottedPlant = &mApp->mPlayerInfo->mPottedPlant[aPottedPlantIndex];
     *aPottedPlant = *thePottedPlant;
     aPottedPlant->mWhichZenGarden = GardenType::GARDEN_MAIN;
-    aPottedPlant->mLastWateredTime = 0i64;
+    aPottedPlant->mLastWateredTime = 0LL;
     FindOpenZenGardenSpot(aPottedPlant->mX, aPottedPlant->mY);
     mApp->mPlayerInfo->mNumPottedPlants++;
 
@@ -1978,7 +1978,7 @@ void ZenGarden::MouseDownWithFullWheelBarrow(int x, int y)
     aPottedPlant->mWhichZenGarden = mGardenType;
     aPottedPlant->mX = aGridX;
     aPottedPlant->mY = aGridY;
-    int aPottedPlantIndex = ((int)aPottedPlant - (int)mApp->mPlayerInfo->mPottedPlant) / (int)sizeof(PottedPlant);
+    int aPottedPlantIndex = (int)(((uintptr_t)aPottedPlant - (uintptr_t)mApp->mPlayerInfo->mPottedPlant) / sizeof(PottedPlant));
     Plant* aPlant = PlacePottedPlant(aPottedPlantIndex);
     mBoard->DoPlantingEffects(aPottedPlant->mX, aPottedPlant->mY, aPlant);
 }
@@ -2324,10 +2324,10 @@ void ZenGarden::PlantUpdateProduction(Plant* thePlant)
 
 void ZenGarden::ResetPlantTimers(PottedPlant* thePottedPlant)
 {
-    thePottedPlant->mLastWateredTime = 0i64;
-    thePottedPlant->mLastNeedFulfilledTime = 0i64;
-    thePottedPlant->mLastFertilizedTime = 0i64;
-    thePottedPlant->mLastChocolateTime = 0i64;
+    thePottedPlant->mLastWateredTime = 0LL;
+    thePottedPlant->mLastNeedFulfilledTime = 0LL;
+    thePottedPlant->mLastFertilizedTime = 0LL;
+    thePottedPlant->mLastChocolateTime = 0LL;
 }
 
 //0x521E70

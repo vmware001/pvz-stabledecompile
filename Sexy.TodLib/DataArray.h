@@ -1,4 +1,4 @@
-﻿#ifndef __DATAARRAY_H__
+#ifndef __DATAARRAY_H__
 #define __DATAARRAY_H__
 
 #include <new.h>
@@ -112,7 +112,13 @@ public:
 			aItem++;
 
 		DataArray<T>::DataArrayItem* aLast = &mBlock[mMaxUsedCount];
+#ifdef __ANDROID__
+		// Pointer values do not fit in 32 bits on LP64; keep the ordering
+		// comparison on uintptr_t so clang does not reject the narrowing cast.
+		while ((uintptr_t)aItem < (uintptr_t)aLast)
+#else
 		while ((unsigned int)aItem < (unsigned int)aLast)
+#endif
 		{
 			if (aItem->mID & DATA_ARRAY_KEY_MASK)
 			{

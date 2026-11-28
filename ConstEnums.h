@@ -321,7 +321,7 @@ enum DebugTextMode
     DEBUG_TEXT_COLLISION = 4,
     DEBUG_TEXT_GRID_DEBUG = 5
 };
-enum DrawStringJustification
+enum DrawStringJustification : int
 {
     DS_ALIGN_LEFT = 0,
     DS_ALIGN_RIGHT = 1,
@@ -388,7 +388,7 @@ enum EmitterType
     EMITTER_CIRCLE_PATH = 3,
     EMITTER_CIRCLE_EVEN_SPACING = 4
 };
-enum GameMode
+enum GameMode : int
 {
     GAMEMODE_ADVENTURE,
     GAMEMODE_SURVIVAL_NORMAL_STAGE_1,

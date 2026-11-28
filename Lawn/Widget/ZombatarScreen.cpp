@@ -2554,7 +2554,7 @@ void ZombatarWidget::CreateZombatarClothes() {
 		int aBitsCount = theImage->mWidth * theImage->mHeight;
 		aImage->mWidth = theImage->mWidth;
 		aImage->mHeight = theImage->mHeight;
-		aImage->mBits = new unsigned long[aBitsCount + 1];
+		aImage->mBits = new ulong[aBitsCount + 1];
 		aImage->mHasTrans = true;
 		aImage->mHasAlpha = true;
 		memset(aImage->mBits, 0, aBitsCount * sizeof(unsigned long));

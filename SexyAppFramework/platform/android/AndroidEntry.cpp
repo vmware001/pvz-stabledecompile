@@ -1,33 +1,65 @@
 /*
- * Android entry point for the PvZ GOTY mod.
+ * Android entry point for the PvZ GOTY mod (M1).
  *
- * M0 scope: prove that the NDK/Gradle/vcpkg/SDL3 toolchain produces a working
- * libmain.so on both x86_64 (MuMu) and arm64-v8a (real devices).
+ * Mirrors main.cpp's WinMain: create the LawnApp, point the framework at the
+ * app's writable data directory (the paks live there, pushed with adb for M1),
+ * run Init()/Start()/Shutdown().
  *
- * M1 extends this file into the real game entry: it will create the SDL3
- * window/renderer, initialise the SexyAppFramework/LawnApp and enter the game
- * loop.  The Windows entry stays in ../../main.cpp (WinMain) and is not
- * compiled for Android.
+ * The Windows entry (main.cpp) is not part of the Android source list; SDL3's
+ * SDL_main machinery invokes the main() below from SDLActivity.
  */
 
 #include <cstdio>
+#include <cstring>
+#include <string>
+#include <unistd.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
 #include <android/log.h>
 
-#define PVZ_LOG_TAG "PvZAndroid"
+#include "LawnApp.h"
+#include "GameConstants.h"
+#include "Sexy.TodLib/TodStringFile.h"
+
+#define PVZ_LOG_TAG "PvzAndroid"
 #define PVZ_LOGI(...) __android_log_print(ANDROID_LOG_INFO, PVZ_LOG_TAG, __VA_ARGS__)
+#define PVZ_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, PVZ_LOG_TAG, __VA_ARGS__)
+
+// Implemented by the win_compat platform layer (PortableWin32.cpp).  The
+// framework's SHGetFolderPathA/GetModuleFileNameA stubs return this directory.
+extern "C" void AndroidSetAppDir(const char* theDir);
+
+// Defined in main.cpp on Windows; the framework references them.
+bool (*gAppCloseRequest)();
+bool (*gAppHasUsedCheatKeys)();
+SexyString (*gGetCurrentLevelName)();
 
 namespace
 {
-struct SmokeState
+const char* FindGameDataDir()
 {
-    int mFrame = 0;
-    Uint64 mStartTicks = 0;
-    int mTouchCount = 0;
-};
+    // MuMu/real device: /sdcard/Android/data/<pkg>/files (PvzActivity creates
+    // it and the M1 test flow pushes main.pak/dependency.pak there).
+    const char* aExternal = SDL_GetAndroidExternalStoragePath();
+    if (aExternal != nullptr && aExternal[0] != 0)
+    {
+        return aExternal;
+    }
+    return nullptr;
+}
+
+bool AppFileExists(const std::string& thePath)
+{
+    FILE* aFile = fopen(thePath.c_str(), "rb");
+    if (aFile == nullptr)
+    {
+        return false;
+    }
+    fclose(aFile);
+    return true;
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -35,97 +67,58 @@ int main(int argc, char** argv)
     (void)argc;
     (void)argv;
 
-    PVZ_LOGI("=== PvZ GOTY Android entry (M0 smoke) ===");
-    PVZ_LOGI("SDL version: %d.%d.%d (compiled), %d.%d.%d (linked)",
-        SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION,
-        SDL_GetVersion() / 1000000, (SDL_GetVersion() / 1000) % 1000, SDL_GetVersion() % 1000);
-    PVZ_LOGI("CPU cores: %d  RAM: %d MB  pointer: %d-bit",
-        SDL_GetNumLogicalCPUCores(), SDL_GetSystemRAM(), static_cast<int>(sizeof(void*) * 8));
-    PVZ_LOGI("Base path: %s", SDL_GetBasePath() ? SDL_GetBasePath() : "(null)");
-    PVZ_LOGI("Pref path: %s", SDL_GetPrefPath("vmware001", "pvzgodyt"));
+    PVZ_LOGI("=== PvZ GOTY Android M1 entry ===");
+    PVZ_LOGI("SDL %d.%d.%d", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
+    PVZ_LOGI("sizeof(void*)=%d", (int)sizeof(void*));
 
-    if (!SDL_Init(SDL_INIT_VIDEO))
+    const char* aDataDir = FindGameDataDir();
+    if (aDataDir == nullptr)
     {
-        PVZ_LOGI("SDL_Init(VIDEO) FAILED: %s", SDL_GetError());
-        return 1;
+        // Very old Android: fall back to the app-private path.
+        static std::string aFallback = "/data/data/io.github.vmware001.pvzgodyt/files";
+        aDataDir = aFallback.c_str();
     }
+    PVZ_LOGI("Data dir: %s", aDataDir);
 
-    SDL_Window* aWindow = SDL_CreateWindow("PvZ GOTY", 800, 600, SDL_WINDOW_RESIZABLE);
-    if (aWindow == nullptr)
+    // The framework uses relative paths everywhere (pak files, properties,
+    // userdata); run from the data directory.
+    if (chdir(aDataDir) != 0)
     {
-        PVZ_LOGI("SDL_CreateWindow FAILED: %s", SDL_GetError());
-        SDL_Quit();
-        return 1;
+        PVZ_LOGE("chdir(%s) failed: %s", aDataDir, strerror(errno));
     }
-    SDL_SetWindowFullscreen(aWindow, true);
+    AndroidSetAppDir(aDataDir);
 
-    SDL_Renderer* aRenderer = SDL_CreateRenderer(aWindow, nullptr);
-    if (aRenderer == nullptr)
     {
-        PVZ_LOGI("SDL_CreateRenderer FAILED: %s", SDL_GetError());
-        SDL_DestroyWindow(aWindow);
-        SDL_Quit();
-        return 1;
-    }
-
-    PVZ_LOGI("Renderer: %s", SDL_GetRendererName(aRenderer));
-    int aW = 0, aH = 0;
-    SDL_GetRenderOutputSize(aRenderer, &aW, &aH);
-    PVZ_LOGI("Render output size: %dx%d", aW, aH);
-
-    SmokeState aState;
-    aState.mStartTicks = SDL_GetTicks();
-    bool aRunning = true;
-    while (aRunning)
-    {
-        SDL_Event anEvent;
-        while (SDL_PollEvent(&anEvent))
+        char aCwd[1024] = {0};
+        if (getcwd(aCwd, sizeof(aCwd)) != nullptr)
         {
-            switch (anEvent.type)
-            {
-            case SDL_EVENT_QUIT:
-                aRunning = false;
-                break;
-            case SDL_EVENT_KEY_DOWN:
-                if (anEvent.key.key == SDLK_AC_BACK || anEvent.key.key == SDLK_ESCAPE)
-                {
-                    aRunning = false;
-                }
-                break;
-            case SDL_EVENT_FINGER_DOWN:
-                aState.mTouchCount++;
-                PVZ_LOGI("touch down at %.0f,%.0f (total %d)",
-                    anEvent.tfinger.x * aW, anEvent.tfinger.y * aH, aState.mTouchCount);
-                break;
-            default:
-                break;
-            }
+            PVZ_LOGI("cwd: %s", aCwd);
         }
-
-        const Uint64 aElapsed = SDL_GetTicks() - aState.mStartTicks;
-        const float aPhase = static_cast<float>(aElapsed % 3000) / 3000.0f;
-        SDL_SetRenderDrawColor(aRenderer,
-            static_cast<Uint8>(40 + 120 * aPhase),
-            static_cast<Uint8>(120 - 40 * aPhase),
-            static_cast<Uint8>(180 - 80 * aPhase),
-            255);
-        SDL_RenderClear(aRenderer);
-        SDL_RenderPresent(aRenderer);
-
-        aState.mFrame++;
-        if (aState.mFrame == 1 || aState.mFrame % 300 == 0)
-        {
-            PVZ_LOGI("M0 smoke loop alive: frame=%d elapsed=%llu ms",
-                aState.mFrame, static_cast<unsigned long long>(aElapsed));
-        }
-
-        SDL_Delay(16);
     }
+    PVZ_LOGI("main.pak present: %s", AppFileExists("main.pak") ? "yes" : "NO");
+    PVZ_LOGI("dependency.pak present: %s", AppFileExists("dependency.pak") ? "yes" : "NO");
 
-    PVZ_LOGI("M0 smoke exiting after %d frames, %d touches",
-        aState.mFrame, aState.mTouchCount);
-    SDL_DestroyRenderer(aRenderer);
-    SDL_DestroyWindow(aWindow);
-    SDL_Quit();
+    gAppCloseRequest = LawnGetCloseRequest;
+    gAppHasUsedCheatKeys = LawnHasUsedCheatKeys;
+    gGetCurrentLevelName = LawnGetCurrentLevelName;
+
+    TodStringListSetColors(gLawnStringFormats, gLawnStringFormatCount);
+
+    PVZ_LOGI("creating LawnApp");
+    gLawnApp = new LawnApp();
+    // M1 ships silent audio: no BASS/DirectSound/PortAudio backend on Android.
+    gLawnApp->mNoSoundNeeded = true;
+    gLawnApp->mWantFMod = false;
+    gLawnApp->mChangeDirTo = _S(".");
+    PVZ_LOGI("LawnApp::Init()");
+    gLawnApp->Init();
+    PVZ_LOGI("LawnApp::Start()");
+    gLawnApp->Start();
+    PVZ_LOGI("LawnApp::Shutdown()");
+    gLawnApp->Shutdown();
+    delete gLawnApp;
+    gLawnApp = nullptr;
+
+    PVZ_LOGI("=== PvZ GOTY Android M1 exit ===");
     return 0;
 }

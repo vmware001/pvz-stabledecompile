@@ -51,7 +51,7 @@ namespace Sexy
 	class ButtonWidget;
 };
 
-enum FoleyType;
+enum FoleyType : int;
 
 using namespace Sexy;
 

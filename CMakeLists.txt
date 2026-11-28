@@ -26,6 +26,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(PVZ_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR})
 
 find_package(SDL3 CONFIG REQUIRED)
+# The vendored libpng 1.0.5 (include/ImageLib/png) needs zlib; take the one
+# already available through vcpkg instead of vendoring another copy.
+find_package(ZLIB REQUIRED)
+# SDL3_ttf is NOT linked on Android: its freetype/libpng16 dependency collides
+# with the vendored libpng 1.0.5 ImageLib.cpp requires.  A no-op TTF_* stub is
+# compiled instead (platform/android/SDL3TTF_stub.cpp) - only debug fonts use it.
 
 # ---------------------------------------------------------------------------
 # M0: toolchain smoke test. Only the Android entry point + SDL3.
@@ -60,6 +66,9 @@ target_compile_definitions(main PRIVATE
     _GOTY
     GOTY
     _CRT_SECURE_NO_WARNINGS
+    # The vendored IJG jpeg headers hard-require the MSVC toolchain define;
+    # the Windows build passes it too, the C++ in jmorecfg.h is portable.
+    _VISUALC_
 )
 
 target_include_directories(main PRIVATE
@@ -77,7 +86,9 @@ else()
     target_link_libraries(main PRIVATE SDL3::SDL3)
 endif()
 
+
 target_link_libraries(main PRIVATE
+    ZLIB::ZLIB
     android log GLESv2 EGL dl
 )
 
@@ -87,9 +98,25 @@ target_compile_options(main PRIVATE -fno-common)
 if(PVZ_ANDROID_M1)
     target_include_directories(main PRIVATE
         ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/win_compat
+        # The Windows build adds these two third-party include roots; the game
+        # sources include <bass.h> and <portaudio.h> directly (portaudio is only
+        # used for the microphone mini-game, BASS is stubbed silent for M1).
+        ${PVZ_REPO_ROOT}/include/bass
+        ${PVZ_REPO_ROOT}/include/portaudio
     )
     target_compile_options(main PRIVATE
-        -include ${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/AndroidPrefix.h
+        # Win32 compatibility is C++-only: the vendored jpeg/png/ogg C sources
+        # are plain ANSI C and must not see the C++-heavy win_compat header.
+        "$<$<COMPILE_LANGUAGE:CXX>:-include>"
+        "$<$<COMPILE_LANGUAGE:CXX>:${PVZ_REPO_ROOT}/SexyAppFramework/platform/android/AndroidPrefix.h>"
+        # The sources are MSVC-oriented: unsuffixed integer literals need
+        # -fms-extensions; `register` and brace narrowing are only warnings on
+        # MSVC and must not be hard errors here.
+        $<$<COMPILE_LANGUAGE:CXX>:-fms-extensions>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wno-register>
+        $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing>
+        -Wno-error=format-security
+        -Wno-format-security
     )
 endif()
 

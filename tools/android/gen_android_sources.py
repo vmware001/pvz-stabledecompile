@@ -34,6 +34,8 @@ WINDOWS_ONLY = {
     "SexyAppFramework/MiscBuild.cpp",
     "SexyAppFramework/MiscBuildBase.cpp",
     "SexyAppFramework/SoundBuild.cpp",
+    # GDI-based system font rasterizer -> replaced by platform/android/SysFont_portable.cpp
+    "SexyAppFramework/SysFont.cpp",
 }
 
 # Portable members of the dropped unity wrappers, compiled individually instead.
@@ -49,7 +51,6 @@ UNITY_MEMBERS = {
         "SexyAppFramework/NativeDisplay.cpp",
         "SexyAppFramework/Quantize.cpp",
         "SexyAppFramework/SharedImage.cpp",
-        "SexyAppFramework/SysFont.cpp",
     ],
     "SexyAppFramework/MiscBuildBase.cpp": [
         "SexyAppFramework/Buffer.cpp",
@@ -82,6 +83,8 @@ ANDROID_PLATFORM = [
     "SexyAppFramework/platform/android/SEHCatcher_stub.cpp",
     "SexyAppFramework/platform/android/HTTPTransfer_stub.cpp",
     "SexyAppFramework/platform/android/ModVal_stub.cpp",
+    "SexyAppFramework/platform/android/SysFont_portable.cpp",
+    "SexyAppFramework/platform/android/SDL3TTF_stub.cpp",
 ]
 
 

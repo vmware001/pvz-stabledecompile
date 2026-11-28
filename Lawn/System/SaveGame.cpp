@@ -286,7 +286,7 @@ void SyncParticleEmitter(TodParticleSystem* theParticleSystem, TodParticleEmitte
 	}
 	else
 	{
-		aEmitterDefIndex = ((int)theParticleEmitter->mEmitterDef - (int)theParticleSystem->mParticleDef->mEmitterDefs) / sizeof(TodEmitterDefinition);
+		aEmitterDefIndex = (int)(((uintptr_t)theParticleEmitter->mEmitterDef - (uintptr_t)theParticleSystem->mParticleDef->mEmitterDefs) / sizeof(TodEmitterDefinition));
 		theContext.SyncInt(aEmitterDefIndex);
 	}
 
@@ -372,7 +372,7 @@ template <typename T> inline static void SyncDataArray(SaveGameContext& theConte
 	theContext.SyncUint(theDataArray.mFreeListHead);
 	theContext.SyncUint(theDataArray.mMaxUsedCount);
 	theContext.SyncUint(theDataArray.mSize);
-	theContext.SyncBytes(theDataArray.mBlock, theDataArray.mMaxUsedCount * sizeof(DataArray<T>::DataArrayItem));
+	theContext.SyncBytes(theDataArray.mBlock, theDataArray.mMaxUsedCount * sizeof(typename DataArray<T>::DataArrayItem));
 }
 
 //0x4819D0

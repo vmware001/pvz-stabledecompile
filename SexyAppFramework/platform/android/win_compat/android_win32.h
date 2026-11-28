@@ -44,6 +44,9 @@ typedef int64_t  LONG_PTR;
 typedef uint64_t ULONG_PTR;
 typedef uint32_t UINT32;
 typedef int32_t  INT32;
+// MSVC CRT extension used by the game sources (Common.h/PlayerInfo.h); the
+// __int64 spelling itself is a builtin type with -fms-extensions.
+typedef int64_t        __time64_t;
 typedef char     CHAR;
 typedef char     TCHAR;
 typedef wchar_t  WCHAR;
@@ -80,12 +83,20 @@ typedef void*    HGLOBAL;
 typedef void*    HLOCAL;
 typedef void*    FARPROC;
 typedef void*    HIMAGELIST;
+typedef void*    HFONT;
+typedef void*    HPEN;
+typedef void*    HRGN;
+typedef void*    HPALETTE;
+typedef void*    HKL;
+typedef void*    HDESK;
+typedef void*    HWINSTA;
+typedef void*    HRSRC;
 typedef struct HDC__* PHDC;
 
 typedef uint32_t COLORREF;
 typedef intptr_t LRESULT;
 typedef uintptr_t WPARAM;
-typedef uint32_t HPALETTE;
+typedef intptr_t LPARAM;
 typedef struct _GUID { uint32_t Data1; uint16_t Data2; uint16_t Data3; uint8_t Data4[8]; } GUID;
 typedef const GUID& REFGUID;
 typedef const GUID& REFIID;
@@ -116,7 +127,27 @@ typedef unsigned long DWORD_PTR;
 #define DECLSPEC_IMPORT
 #define DECLSPEC_EXPORT
 
+// MSVC calling-convention / attribute keywords used throughout the sources.
+#define __cdecl
+#define _cdecl
+#define __stdcall
+#define _stdcall
+#define __fastcall
+#define _fastcall
+#define __thiscall
+#define _thiscall
+#define __forceinline inline
+#define __declspec(x)
+#define __w64
+#define __noop(...) ((void)0)
+#define __nop() ((void)0)
+#define __assume(x) do { if (!(x)) {} } while (0)
+#define __debugbreak() ((void)0)
+
 #define MAX_PATH 260
+#ifndef _MAX_PATH
+#define _MAX_PATH MAX_PATH
+#endif
 #define INFINITE 0xFFFFFFFF
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define INVALID_FILE_ATTRIBUTES ((DWORD)-1)
@@ -141,6 +172,7 @@ typedef unsigned long DWORD_PTR;
 #define MAX_SIXTY_FOUR_BIT
 #define MAKEWORD(a, b) ((WORD)(((BYTE)((a) & 0xff)) | ((WORD)((BYTE)((b) & 0xff))) << 8))
 #define MAKELONG(a, b) ((LONG)(((WORD)((a) & 0xffff)) | ((DWORD)((WORD)((b) & 0xffff))) << 16))
+#define MAKELPARAM(l, h) ((LPARAM)(DWORD)MAKELONG(l, h))
 #define LOWORD(l) ((WORD)((l) & 0xffff))
 #define HIWORD(l) ((WORD)(((l) >> 16) & 0xffff))
 #define LOBYTE(w) ((BYTE)((w) & 0xff))
@@ -185,6 +217,96 @@ typedef unsigned long DWORD_PTR;
 #define MAXIMUM_WAIT_OBJECTS 64
 #define WAIT_OBJECT_0 0
 #define WAIT_TIMEOUT 258
+#define THREAD_PRIORITY_IDLE -15
+#define THREAD_PRIORITY_LOWEST -2
+#define THREAD_PRIORITY_BELOW_NORMAL -1
+#define THREAD_PRIORITY_NORMAL 0
+#define THREAD_PRIORITY_ABOVE_NORMAL 1
+#define THREAD_PRIORITY_HIGHEST 2
+#define THREAD_PRIORITY_TIME_CRITICAL 15
+
+// memory mapped files (implemented in PortableWin32.cpp as plain heap buffers)
+#define PAGE_NOACCESS 0x01
+#define PAGE_READONLY 0x02
+#define PAGE_READWRITE 0x04
+#define PAGE_WRITECOPY 0x08
+#define PAGE_EXECUTE 0x10
+#define PAGE_EXECUTE_READ 0x20
+#define PAGE_EXECUTE_READWRITE 0x40
+#define PAGE_EXECUTE_WRITECOPY 0x80
+#define FILE_MAP_WRITE 0x0002
+#define FILE_MAP_READ 0x0004
+#define FILE_MAP_ALL_ACCESS 0xF001F
+#define FILE_MAP_COPY 0x00000001
+#define SEC_COMMIT 0x08000000
+
+// GDI font / charset constants (SysFont.cpp compiles on Android, GDI calls no-op)
+#define ANSI_CHARSET 0
+#define DEFAULT_CHARSET 1
+#define SYMBOL_CHARSET 2
+#define SHIFTJIS_CHARSET 128
+#define HANGEUL_CHARSET 129
+#define GB2312_CHARSET 134
+#define CHINESEBIG5_CHARSET 136
+#define OEM_CHARSET 255
+#define EASTEUROPE_CHARSET 238
+#define RUSSIAN_CHARSET 204
+#define THAI_CHARSET 222
+#define JOHAB_CHARSET 130
+#define HEBREW_CHARSET 177
+#define ARABIC_CHARSET 178
+
+#define FW_DONTCARE 0
+#define FW_THIN 100
+#define FW_EXTRALIGHT 200
+#define FW_LIGHT 300
+#define FW_NORMAL 400
+#define FW_MEDIUM 500
+#define FW_SEMIBOLD 600
+#define FW_BOLD 700
+#define FW_EXTRABOLD 800
+#define FW_HEAVY 900
+
+#define OUT_DEFAULT_PRECIS 0
+#define OUT_STRING_PRECIS 1
+#define OUT_CHARACTER_PRECIS 2
+#define OUT_STROKE_PRECIS 3
+#define OUT_TT_PRECIS 4
+#define OUT_DEVICE_PRECIS 5
+#define OUT_RASTER_PRECIS 6
+#define OUT_TT_ONLY_PRECIS 7
+#define OUT_OUTLINE_PRECIS 8
+
+#define CLIP_DEFAULT_PRECIS 0
+#define CLIP_CHARACTER_PRECIS 1
+#define CLIP_STROKE_PRECIS 2
+#define CLIP_MASK 0xf
+#define CLIP_LH_ANGLES 0x10
+#define CLIP_TT_ALWAYS 0x20
+#define CLIP_EMBEDDED 0x80
+
+#define DEFAULT_QUALITY 0
+#define DRAFT_QUALITY 1
+#define PROOF_QUALITY 2
+#define NONANTIALIASED_QUALITY 3
+#define ANTIALIASED_QUALITY 4
+
+#define DEFAULT_PITCH 0
+#define FIXED_PITCH 1
+#define VARIABLE_PITCH 2
+#define MONO_FONT 8
+#define FF_DONTCARE 0
+#define FF_ROMAN 0x10
+#define FF_SWISS 0x20
+#define FF_MODERN 0x30
+#define FF_SCRIPT 0x40
+#define FF_DECORATIVE 0x50
+
+#define TRANSPARENT 1
+#define OPAQUE 2
+#define R2_BLACK 1
+#define R2_COPYPEN 13
+#define SRCCOPY 0x00CC0020
 
 #define SW_HIDE 0
 #define SW_SHOWNORMAL 1
@@ -251,6 +373,16 @@ typedef struct _RECT* PRECT;
 typedef struct _POINT { LONG x, y; } POINT, *LPPOINT, *PPOINT;
 typedef POINT* LPPOINT2;
 typedef struct _SIZE { LONG cx, cy; } SIZE, *LPSIZE;
+typedef union _LARGE_INTEGER {
+    struct { DWORD LowPart; LONG HighPart; } u;
+    int64_t QuadPart;
+} LARGE_INTEGER, *PLARGE_INTEGER;
+typedef union _ULARGE_INTEGER {
+    struct { DWORD LowPart; DWORD HighPart; } u;
+    uint64_t QuadPart;
+} ULARGE_INTEGER, *PULARGE_INTEGER;
+typedef int errno_t;
+typedef int32_t __time32_t;
 typedef struct _FILETIME { DWORD dwLowDateTime; DWORD dwHighDateTime; } FILETIME, *LPFILETIME;
 typedef struct _SYSTEMTIME {
     WORD wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
@@ -306,6 +438,15 @@ typedef struct _WINDOWPLACEMENT {
     RECT rcNormalPosition;
 } WINDOWPLACEMENT, *LPWINDOWPLACEMENT;
 
+// SEH structures: Android disables SEH (see TodDebug.h), the types only need to
+// exist so the unchanged declarations compile.
+typedef struct _EXCEPTION_RECORD { DWORD ExceptionCode; DWORD ExceptionFlags;
+    struct _EXCEPTION_RECORD* ExceptionRecord; PVOID ExceptionAddress;
+    DWORD NumberParameters; ULONG_PTR ExceptionInformation[15]; } EXCEPTION_RECORD, *PEXCEPTION_RECORD;
+typedef struct _CONTEXT { ULONG_PTR dummy[64]; } CONTEXT, *PCONTEXT, *LPCONTEXT;
+typedef struct _EXCEPTION_POINTERS { PEXCEPTION_RECORD ExceptionRecord; PCONTEXT ContextRecord; }
+    EXCEPTION_POINTERS, *PEXCEPTION_POINTERS, *LPEXCEPTION_POINTERS;
+
 // ---------------------------------------------------------------- critical section
 struct AndroidCriticalSection { pthread_mutex_t mMutex; };
 typedef AndroidCriticalSection CRITICAL_SECTION;
@@ -327,8 +468,8 @@ DWORD timeGetTime(void);
 MMRESULT timeBeginPeriod(UINT uPeriod);
 MMRESULT timeEndPeriod(UINT uPeriod);
 void Sleep(DWORD dwMilliseconds);
-BOOL QueryPerformanceCounter(LONGLONG* lpPerformanceCount);
-BOOL QueryPerformanceFrequency(LONGLONG* lpFrequency);
+BOOL QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount);
+BOOL QueryPerformanceFrequency(LARGE_INTEGER* lpFrequency);
 
 // error state
 DWORD GetLastError(void);
@@ -393,6 +534,17 @@ BOOL FindNextFileA(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData);
 BOOL FindClose(HANDLE hFindFile);
 BOOL FlushFileBuffers(HANDLE hFile);
 BOOL GetFileTime(HANDLE hFile, LPFILETIME lpCreationTime, LPFILETIME lpLastAccessTime, LPFILETIME lpLastWriteTime);
+HANDLE FindFirstFile(LPCSTR lpFileName, LPWIN32_FIND_DATAA lpFindFileData);
+BOOL FindNextFile(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData);
+
+// memory mapped files: PortableWin32.cpp emulates them with heap buffers, which
+// is enough for PakInterface (the only user of these APIs).
+HANDLE CreateFileMappingA(HANDLE hFile, LPSECURITY_ATTRIBUTES lpFileMappingAttributes,
+    DWORD flProtect, DWORD dwMaximumSizeHigh, DWORD dwMaximumSizeLow, LPCSTR lpName);
+PVOID MapViewOfFile(HANDLE hFileMappingObject, DWORD dwDesiredAccess, DWORD dwFileOffsetHigh,
+    DWORD dwFileOffsetLow, size_t dwNumberOfBytesToMap);
+BOOL UnmapViewOfFile(const void* lpBaseAddress);
+BOOL FlushViewOfFile(const void* lpBaseAddress, size_t dwNumberOfBytesToFlush);
 
 // threading / sync objects
 typedef struct AndroidEvent* ANDROID_EVENT;
@@ -437,6 +589,14 @@ BOOL GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax)
 BOOL TranslateMessage(const MSG* lpMsg);
 LONG_PTR DispatchMessageA(const MSG* lpMsg);
 HCURSOR SetCursor(HCURSOR hCursor);
+BOOL CreateCaret(HWND hWnd, HBITMAP hBitmap, int nWidth, int nHeight);
+BOOL SetCaretPos(int X, int Y);
+BOOL ShowCaret(HWND hWnd);
+BOOL HideCaret(HWND hWnd);
+BOOL DestroyCaret(void);
+HANDLE GetCurrentThread(void);
+int GetThreadPriority(HANDLE hThread);
+BOOL SetThreadPriority(HANDLE hThread, int nPriority);
 HCURSOR LoadCursorA(HINSTANCE hInstance, LPCSTR lpCursorName);
 int ShowCursor(BOOL bShow);
 HBRUSH CreateSolidBrush(COLORREF color);
@@ -495,6 +655,23 @@ int _rmdir(const char* pathname);
 int _chdir(const char* pathname);
 int _access(const char* pathname, int mode);
 int _wtoi(const wchar_t* s);
+FILE* _wfopen(const wchar_t* filename, const wchar_t* mode);
+int strcmpi(const char* s1, const char* s2);
+int _strcmpi(const char* s1, const char* s2);
+int sscanf_s(const char* buffer, const char* format, ...);
+char* strupr(char* str);
+char* _getcwd(char* buffer, int maxlen);
+char* _strtime(char* buffer);
+int vsnwprintf(wchar_t* buffer, size_t count, const wchar_t* format, va_list argptr);
+
+// MSVC 64-bit time_t CRT entry points (they are plain time()/localtime() here).
+__time64_t _time64(__time64_t* t);
+__time32_t _time32(__time32_t* t);
+struct tm* _localtime64(const __time64_t* t);
+errno_t _localtime64_s(struct tm* tm, const __time64_t* t);
+errno_t _gmtime64_s(struct tm* tm, const __time64_t* t);
+char* _ctime64(const __time64_t* t);
+double _difftime64(__time64_t t1, __time64_t t0);
 #ifdef __cplusplus
 }
 #endif
@@ -504,3 +681,55 @@ int _wtoi(const wchar_t* s);
 #define UNREFERENCED_PARAMETER(x) ((void)(x))
 #define MAXINT 0x7fffffff
 
+// ------------------------------------------------- ANSI -> A API aliases
+// Windows headers map the unsuffixed names to the A variants when UNICODE is
+// not defined; the game sources rely on that.  Do the same here instead of
+// touching every call site.
+#define CreateFile CreateFileA
+#define DeleteFile DeleteFileA
+#define MoveFile MoveFileA
+#define CopyFile CopyFileA
+#define GetFileAttributes GetFileAttributesA
+#define SetFileAttributes SetFileAttributesA
+#define GetFileAttributesEx GetFileAttributesExA
+#define CreateFileMapping CreateFileMappingA
+#define CreateDirectory CreateDirectoryA
+#define RemoveDirectory RemoveDirectoryA
+#define GetModuleFileName GetModuleFileNameA
+#define GetModuleHandle GetModuleHandleA
+#define LoadLibrary LoadLibraryA
+#define GetCurrentDirectory GetCurrentDirectoryA
+#define SetCurrentDirectory SetCurrentDirectoryA
+#define GetFullPathName GetFullPathNameA
+#define GetTempPath GetTempPathA
+#define GetTempFileName GetTempFileNameA
+#define RegOpenKeyEx RegOpenKeyExA
+#define RegOpenKey RegOpenKeyA
+#define RegCreateKeyEx RegCreateKeyExA
+#define RegQueryValueEx RegQueryValueExA
+#define RegSetValueEx RegSetValueExA
+#define RegDeleteKey RegDeleteKeyA
+#define RegDeleteValue RegDeleteValueA
+#define RegEnumKeyEx RegEnumKeyExA
+#define MessageBox MessageBoxA
+#define OutputDebugString OutputDebugStringA
+#define SHGetFolderPath SHGetFolderPathA
+#define CreateEvent CreateEventA
+#define SetWindowText SetWindowTextA
+#define GetWindowText GetWindowTextA
+#define PostMessage PostMessageA
+#define SendMessage SendMessageA
+#define PeekMessage PeekMessageA
+#define GetMessage GetMessageA
+#define DispatchMessage DispatchMessageA
+#define LoadCursor LoadCursorA
+#define LoadImage LoadImageA
+#define GetObject GetObjectA
+#define CreateFont CreateFontA
+#define CreateFontIndirect CreateFontIndirectA
+#define FindWindow FindWindowA
+#define GetClassName GetClassNameA
+#define GetWindowTextLength GetWindowTextLengthA
+
+// Win32 application-layer surface (messages/GDI/dialogs/clipboard/...)
+#include "win32_app.h"

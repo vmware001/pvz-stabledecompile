@@ -7,7 +7,7 @@
 
 class Board;
 class Trail;
-enum GameMode;
+enum GameMode : int;
 class Reanimation;
 class TodParticleSystem;
 class TodParticleEmitter;

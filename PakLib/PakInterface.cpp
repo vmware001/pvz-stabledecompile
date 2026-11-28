@@ -1,10 +1,19 @@
 #include "PakInterface.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include <windows.h>
 #include <direct.h>
 
 typedef unsigned char uchar;
 typedef unsigned short ushort;
+#ifdef __ANDROID__
+// The pak header stores 32-bit "ulong" fields.  LP64 Android's unsigned long is
+// 64-bit, so use a fixed 32-bit type (identical to Windows).
+typedef uint32_t ulong;
+#else
 typedef unsigned long ulong;
+#endif
 
 enum
 {
@@ -73,12 +82,20 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 	
 	PFILE* aFP = FOpen(theFileName.c_str(), "rb");
 	if (aFP == NULL)
+	{
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_WARN, "PvzAndroid", "pak open failed: %s", theFileName.c_str());
+#endif
 		return false;
+	}
 
 	ulong aMagic = 0;
 	FRead(&aMagic, sizeof(ulong), 1, aFP);
 	if (aMagic != 0xBAC04AC0)
 	{
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_WARN, "PvzAndroid", "pak magic failed: %s (0x%x)", theFileName.c_str(), aMagic);
+#endif
 		FClose(aFP);
 		return false;
 	}
@@ -87,6 +104,9 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 	FRead(&aVersion, sizeof(ulong), 1, aFP);
 	if (aVersion > 0)
 	{
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_WARN, "PvzAndroid", "pak version failed: %s (%u)", theFileName.c_str(), aVersion);
+#endif
 		FClose(aFP);
 		return false;
 	}
@@ -136,6 +156,10 @@ bool PakInterface::AddPakFile(const std::string& theFileName)
 
 	FClose(aFP);
 
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "PvzAndroid", "pak loaded: %s records=%d", theFileName.c_str(),
+		(int)mPakRecordMap.size());
+#endif
 	return true;
 }
 

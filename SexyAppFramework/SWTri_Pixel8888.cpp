@@ -83,8 +83,10 @@
 		}
 		else
 		{
-#ifdef _WIN64
+#if defined(_WIN64)
 			__nop();
+#elif defined(__ANDROID__)
+			// MSVC inline asm is not available under clang/Android
 #else
 			_asm nop;
 #endif

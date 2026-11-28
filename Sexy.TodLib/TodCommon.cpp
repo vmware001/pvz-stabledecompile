@@ -762,7 +762,7 @@ void TodDrawImageCenterScaledF(Graphics* g, Image* theImage, float thePosX, floa
 }
 
 //0x512AC0
-unsigned long AverageNearByPixels(MemoryImage* theImage, unsigned long* thePixel, int x, int y)
+ulong AverageNearByPixels(MemoryImage* theImage, ulong* thePixel, int x, int y)
 {
 	int aRed = 0;
 	int aGreen = 0;
@@ -818,7 +818,7 @@ void FixPixelsOnAlphaEdgeForBlending(Image* theImage)
 	PerfTimer aTimer;
 	aTimer.Start();
 
-	unsigned long* aBitsPtr = aImage->mBits;
+	ulong* aBitsPtr = aImage->mBits;
 	for (int y = 0; y < theImage->mHeight; y++)
 	{
 		for (int x = 0; x < theImage->mWidth; x++)
