@@ -8,18 +8,22 @@
 // trainer process can be started.  The external toolkit keeps working
 // unchanged on Windows, both can be used at the same time.
 //
-// Android layout (see ANDROID-PORT-UI-PERF.md):
-//  * The game renders a fixed 800x600 logical canvas that SDL letterboxes onto
-//    the device surface.  Ultra-wide phones therefore have wide black side
-//    bars.  The overlay draws in *window pixels* (it temporarily disables
-//    SDL's logical presentation for its own pass), docks the panel into the
-//    right letterbox bar and keeps a fixed toggle button / live FPS readout in
-//    the left bar.  The panel cannot be moved or resized.
-//  * Font size is chosen from the window height in pixels (26-30 px at 1440p),
-//    labels are arranged in two columns where they fit, and touch rows are
-//    scaled with the font.
-//  * When a device has no usable side bar (bar narrower than ~260 px) the
-//    panel falls back to a fixed, non-movable overlay on the right edge.
+// Android layout (see ANDROID-PORT-PANEL2.md):
+//  * The game keeps its 800x600 logical canvas, but the canvas is scaled
+//    manually (SDL render viewport + render scale) and pinned to the RIGHT
+//    edge of the window, flush right.  All the unused space therefore forms
+//    one black bar on the LEFT, which the panel occupies (no dragging).
+//  * The overlay draws in *window pixels* during its own pass: it restores a
+//    full-window viewport, paints the bars opaque black, draws ImGui, then
+//    re-applies the game viewport.
+//  * Font size comes from the window height in device pixels (about 37 px on
+//    a 1380p phone, 39 px at 1440p; capped while the left bar is narrow so the
+//    layout stays usable).  Touch rows are 80-110 px tall.
+//  * The content area scrolls: finger drag, scrollbar, and dedicated up/down
+//    buttons in the panel header (a fallback for devices where drags are
+//    unreliable).
+//  * When the left bar is too narrow (< ~260 px) the panel falls back to a
+//    fixed, non-movable overlay on the left edge, over the game.
 //
 // The panel is hidden by default.  The left-bar button toggles it (touch
 // friendly); F8 also toggles it on keyboard builds.
@@ -56,11 +60,15 @@ namespace PvzToolkitOverlay
 	// to the ImGui SDL3 backend.
 	void ProcessEvent(const SDL_Event* theEvent);
 
-	// Android render bridge: the overlay is drawn in window pixels so it can
-	// use the letterbox bars.  The game calls these around
-	// ImGui_ImplSDLRenderer3_RenderDrawData(): the logical 800x600 presentation
-	// is disabled for that single pass and restored afterwards so the game
-	// keeps drawing into its letterboxed canvas.
+	// Android render bridge: installs the game's 800x600 render viewport/scale
+	// (game canvas pinned to the right edge, top/bottom bars centred).  Called
+	// before the game draws and before events are converted, so SDL's
+	// window->logical conversion stays correct and the leftover space on the
+	// left is completely free for the overlay.
+	void ApplyGameViewport(SDL_Renderer* theRenderer, int theLogicalWidth, int theLogicalHeight);
+
+	// Called around ImGui_ImplSDLRenderer3_RenderDrawData(): the overlay needs a
+	// full-window viewport (it draws in device pixels for the whole surface).
 	void BeginPixelRender(SDL_Renderer* theRenderer);
 	void EndPixelRender(SDL_Renderer* theRenderer, int theLogicalWidth, int theLogicalHeight);
 }

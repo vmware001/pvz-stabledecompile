@@ -744,7 +744,17 @@ void LawnApp::MakeWindow()
 		}
 	}
 	SDL_SetRenderVSync(mSDLRenderer, mEnableVsync);
+#ifdef __ANDROID__
+	// The toolkit panel lives in the black bar on the LEFT side of the window,
+	// so the 800x600 canvas is scaled manually and pinned to the right edge
+	// instead of using SDL's centred logical presentation.
+	// ToolkitOverlay::ApplyGameViewport() installs that viewport/scale and must
+	// be re-applied before game drawing and before event coordinates are
+	// converted (see UpdateAppStep/DrawDirtyStuff).
+	PvzToolkitOverlay::ApplyGameViewport(mSDLRenderer, mWidth, mHeight);
+#else
 	SDL_SetRenderLogicalPresentation(mSDLRenderer, mWidth, mHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+#endif
 #ifdef __ANDROID__
 	// 一次性记录真实渲染路径(后端/VSync/窗口尺寸/黑边矩形), 供真机性能诊断.
 	AndroidDebug::LogVideoInfo(mSDLRenderer, mSDLWindow, mWidth, mHeight);
@@ -808,6 +818,11 @@ bool LawnApp::DrawDirtyStuff()
 #endif
 #ifndef __ANDROID__
 	if (IsParticleEditor() && mParticleScreen) mParticleScreen->ImGuiDraw();
+#endif
+#if _HAS_TOOLKIT_OVERLAY && defined(__ANDROID__)
+	// Draw the game into its right-aligned 4:3 viewport; the leftover space on
+	// the left stays black and belongs to the toolkit panel.
+	PvzToolkitOverlay::ApplyGameViewport(mSDLRenderer, mWidth, mHeight);
 #endif
 	SDL_SetRenderDrawColor(mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 	SDL_RenderClear(mSDLRenderer);
@@ -893,6 +908,12 @@ bool LawnApp::UpdateAppStep(bool* updated)
 			AndroidDebug::PerfAddUpdate(aMs);
 		}
 	} aPerfUpdateScope;
+#endif
+#if _HAS_TOOLKIT_OVERLAY && defined(__ANDROID__)
+	// Events are converted from window pixels to the 800x600 logical canvas by
+	// SDL_ConvertEventToRenderCoordinates(), which uses the renderer viewport
+	// and scale: keep the game viewport installed before polling events.
+	PvzToolkitOverlay::ApplyGameViewport(mSDLRenderer, mWidth, mHeight);
 #endif
 	if (updated != nullptr)
 		*updated = false;

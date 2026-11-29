@@ -117,6 +117,11 @@ int main(int argc, char** argv)
 
     PVZ_LOGI("creating LawnApp");
     gLawnApp = new LawnApp();
+    // Android: the in-game toolkit defaults "自动收集" (auto collect sun/coins)
+    // to ON.  It is only set once at process start, so switching it off in the
+    // panel keeps it off; the Windows/PC toolkit startup is not touched.
+    gPvzToolkitBridge.flags |= TK_CHEAT_AUTO_COLLECT;
+    PVZ_LOGI("toolkit: TK_CHEAT_AUTO_COLLECT default ON (flags=0x%08x)", gPvzToolkitBridge.flags);
     // M3.5: real audio (SDL3_mixer sound manager + BASS-compatible libopenmpt
     // music engine).  Keep mWantFMod false so the Windows FMod backend is not
     // selected; AndroidCreateSoundManager/patform audio handle the rest.

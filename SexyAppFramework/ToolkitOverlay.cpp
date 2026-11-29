@@ -1,47 +1,28 @@
-// In-game toolkit overlay (ImGui), see ToolkitOverlay.h.
-//
-// Design notes:
-//  * It reuses the existing PvzToolkitBridgeV1 ("PTKBRIDGE1") table that the
-//    external Windows toolkit already talks to: flags are set directly and all
-//    the "one shot" actions go through the bridge command queue, so the
-//    behaviour is identical to the PC toolkit and the bridge layout is not
-//    changed at all.
-//  * No Windows-only API is used here; the only dependency is SDL3 + ImGui,
-//    which are already initialised by LawnApp::MakeWindow() for the particle
-//    editor.  The Android port reuses this exact file.
-//  * Android draws in *window pixels*, not in the game's 800x600 logical
-//    canvas: the game uses SDL_RenderSetLogicalSize-style letterboxing
-//    (SDL_SetRenderLogicalPresentation(800x600, LETTERBOX)), which leaves wide
-//    black bars on the left/right of an ultra-wide phone screen.  The panel is
-//    docked into the right bar, a toggle button and a live FPS readout live in
-//    the left bar, and nothing can be dragged.  See ANDROID-PORT-UI-PERF.md.
-//  * The panel UI is Simplified Chinese.  The text is embedded as UTF-8
-//    literals and the CJK glyphs come from a *system* font (Noto Sans/Serif CJK
-//    SC on Android, Microsoft YaHei on Windows): no font has to be shipped with
-//    the APK or the installer.  See InitializeFonts().
-
 #include "ToolkitOverlay.h"
 
-#if _HAS_TOOLKIT_OVERLAY
-
-#include "../LawnApp.h"
-#include "../GameConstants.h"
-#include "../Lawn/Board.h"
-#include "../Lawn/Challenge.h"
-#include "../Lawn/Plant.h"
-#include "../Lawn/Zombie.h"
-#include "../Lawn/System/Music.h"
-
-#ifdef __ANDROID__
-#include "platform/android/AndroidDebug.h"
-#endif
+#include "LawnApp.h"
+#include "Lawn/Board.h"
+#include "Lawn/Plant.h"
+#include "Lawn/Zombie.h"
+#include "Lawn/SeedPacket.h"
+#include "Lawn/System/Music.h"
+#include "Lawn/System/PlayerInfo.h"
+#include "GameConstants.h"
+#include "ConstEnums.h"
+#include "Sexy.TodLib/TodCommon.h"
+#include "SexyAppFramework/Common.h"
 
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
 #include <SDL3/SDL.h>
 
+#ifdef __ANDROID__
+#include "SexyAppFramework/platform/android/AndroidDebug.h"
+#endif
+
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -81,11 +62,11 @@ namespace
 			gPvzToolkitBridge.flags &= ~theBit;
 	}
 
-	void PushToolkitCommand(int theCode, int theA, int theB, int theC, int theD)
+	bool PushToolkitCommand(int theCode, int theA, int theB, int theC, int theD)
 	{
 		// Same ring buffer the external toolkit uses (game executes one per frame).
 		if ((unsigned int)(gPvzToolkitBridge.cmdHead - gPvzToolkitBridge.cmdTail) >= 64)
-			return;
+			return false;
 
 		unsigned int aIndex = gPvzToolkitBridge.cmdHead & 63;
 		gPvzToolkitBridge.cmdCode[aIndex] = theCode;
@@ -94,6 +75,7 @@ namespace
 		gPvzToolkitBridge.cmdC[aIndex] = theC;
 		gPvzToolkitBridge.cmdD[aIndex] = theD;
 		gPvzToolkitBridge.cmdHead++;
+		return true;
 	}
 
 	// ------------------------------------------------------------------
@@ -171,7 +153,6 @@ namespace
 		return "?";
 	}
 
-	// In IZ levels a "plant numbered card" N spawns zombie N  ->  "豌豆射手 => 普通僵尸".
 	void FormatIZCard(int theSeed, char* theBuffer, size_t theSize)
 	{
 		const char* aZombie = IZZombieNameZh(theSeed);
@@ -491,8 +472,8 @@ namespace
 	// pixel-space layout
 	//
 	// All coordinates below are *window pixels* on the device surface.  The
-	// game itself renders into a letterboxed 4:3 area (SDL logical
-	// presentation); mBandLeft/mBandRight are the black side bars.
+	// game canvas is scaled manually and pinned to the RIGHT edge of the
+	// window, so the whole unused area is one black bar on the left side.
 	// ------------------------------------------------------------------
 
 	struct OverlayLayout
@@ -501,12 +482,12 @@ namespace
 		bool	mPixelSpace = false;
 		float	mOutW = 800.0f;
 		float	mOutH = 600.0f;
-		// game canvas inside the output surface (letterbox rect)
+		// game canvas inside the output surface (right-aligned, vertically centred)
 		float	mGameX = 0.0f;
 		float	mGameY = 0.0f;
 		float	mGameW = 800.0f;
 		float	mGameH = 600.0f;
-		// letterbox bars
+		// unused space around the game canvas
 		float	mBandLeft = 0.0f;
 		float	mBandRight = 0.0f;
 		float	mBandTop = 0.0f;
@@ -516,14 +497,14 @@ namespace
 		float	mRowH = 70.0f;			// touch row height
 		float	mMargin = 2.0f;
 
-		// right-docked panel (or fixed overlay when there is no side bar)
+		// left-docked panel (or fixed overlay when there is no side bar)
 		bool	mDocked = false;
 		float	mPanelX = 0.0f;
 		float	mPanelY = 0.0f;
 		float	mPanelW = 320.0f;
 		float	mPanelH = 600.0f;
 
-		// fixed toggle button in the left bar
+		// fixed toggle button shown while the panel is closed
 		float	mToggleX = 0.0f;
 		float	mToggleY = 0.0f;
 		float	mToggleW = 160.0f;
@@ -546,8 +527,27 @@ namespace
 	bool gVisible = false;
 	ImGuiContext* gStyledContext = nullptr;
 
-	// panel state (same as the old overlay)
-	int		gCheatTab = 0;
+	// one-line result/status feedback ("已放置 N 个梯子" ...)
+	char gMessage[192] = "";
+	double gMessageExpire = 0.0;
+
+	void SetMessage(const char* theFormat, ...)
+	{
+		va_list aArgs;
+		va_start(aArgs, theFormat);
+		vsnprintf(gMessage, sizeof(gMessage), theFormat, aArgs);
+		va_end(aArgs);
+		gMessageExpire = ImGui::GetTime() + 4.0;
+	}
+
+	// scroll request produced by the header up/down buttons, consumed by
+	// BeginContentChild() on the next frame.
+	float gScrollRequestPx = 0.0f;
+	bool gResetContentScroll = false;
+	int gLastTabShown = -1;
+
+	// panel state
+	int		gCheatTab = 0;				// 0 资源 1 战场 2 阵型 3 卡槽 4 出怪 5 杂项
 	int		gSlotIndex = 0;
 	int		gSlotKind = 0;				// 0 = plant card, 1 = IZE zombie card
 	int		gSlotSeed = 0;				// index into the active list
@@ -557,11 +557,50 @@ namespace
 	int		gCostValue = 0;
 	bool	gCostValueDirty = true;
 	int		gFormation = -1;
-	int		gSpawnRow = 2;
-	int		gSpawnCol = 4;
-	int		gSpawnZombie = (int)ZombieType::ZOMBIE_NORMAL;
-	int		gSpawnPlant = (int)SeedType::SEED_PEASHOOTER;
+
+	// 战场 / 阵型
+	int		gBattleRow = 2;				// -1 = all rows
+	int		gBattleCol = 4;				// -1 = all columns
+	int		gBattleZombie = (int)ZombieType::ZOMBIE_NORMAL;
+	int		gBattlePlant = 0;			// index into GetPlantSeeds()
+	bool	gBattleImitater = false;
+	bool	gQuickLineup = false;		// 快捷布阵模式: auto lily pad / flower pot
+	bool	gLineupAutoLily = true;
+	bool	gLineupAutoPot = true;
+	char	gLineupCode[8192] = "";
+
+	// 出怪
+	void FillSpawnList(bool theRandom);
+	bool	gSpawnAllowInit = false;
+	bool	gSpawnAllow[33] = {};
+
+	// music
 	int		gMusicTune = (int)MusicTune::MUSIC_TUNE_DAY_GRASSWALK;
+
+	// Compute the game canvas rect (window pixels) for a given window size.
+	// The game is 4:3 and is pinned to the right edge; leftover space becomes
+	// one black bar on the left (and centred top/bottom bars if needed).
+	void ComputeGameRect(float theOutW, float theOutH, float theLogicalW, float theLogicalH,
+		float& theX, float& theY, float& theW, float& theH)
+	{
+		if (theLogicalW <= 0.0f)
+			theLogicalW = 800.0f;
+		if (theLogicalH <= 0.0f)
+			theLogicalH = 600.0f;
+
+		const float aScale = SDL_min(theOutW / theLogicalW, theOutH / theLogicalH);
+		float aW = SDL_roundf(theLogicalW * aScale);
+		float aH = SDL_roundf(theLogicalH * aScale);
+		if (aW > theOutW)
+			aW = theOutW;
+		if (aH > theOutH)
+			aH = theOutH;
+
+		theX = theOutW - aW;							// flush right
+		theY = SDL_roundf((theOutH - aH) * 0.5f);		// centred vertically
+		theW = aW;
+		theH = aH;
+	}
 
 	void ComputeLayout()
 	{
@@ -569,6 +608,8 @@ namespace
 		bool aPixelSpace = false;
 		float aOutW = 800.0f;
 		float aOutH = 600.0f;
+		float aLogicalW = 800.0f;
+		float aLogicalH = 600.0f;
 		float aGameX = 0.0f;
 		float aGameY = 0.0f;
 		float aGameW = 800.0f;
@@ -585,25 +626,12 @@ namespace
 				aOutW = (float)aW;
 				aOutH = (float)aH;
 				aPixelSpace = true;
-
-				SDL_FRect aRect = {};
-				if (SDL_GetRenderLogicalPresentationRect(aRenderer, &aRect) && aRect.w > 1.0f && aRect.h > 1.0f)
+				if (gLawnApp != nullptr && gLawnApp->mWidth > 0 && gLawnApp->mHeight > 0)
 				{
-					aGameX = aRect.x;
-					aGameY = aRect.y;
-					aGameW = aRect.w;
-					aGameH = aRect.h;
+					aLogicalW = (float)gLawnApp->mWidth;
+					aLogicalH = (float)gLawnApp->mHeight;
 				}
-				else
-				{
-					float aLogicalW = gLawnApp != nullptr && gLawnApp->mWidth > 0 ? (float)gLawnApp->mWidth : 800.0f;
-					float aLogicalH = gLawnApp != nullptr && gLawnApp->mHeight > 0 ? (float)gLawnApp->mHeight : 600.0f;
-					float aScale = SDL_min(aOutW / aLogicalW, aOutH / aLogicalH);
-					aGameW = SDL_floorf(aLogicalW * aScale);
-					aGameH = SDL_floorf(aLogicalH * aScale);
-					aGameX = (aOutW - aGameW) * 0.5f;
-					aGameY = (aOutH - aGameH) * 0.5f;
-				}
+				ComputeGameRect(aOutW, aOutH, aLogicalW, aLogicalH, aGameX, aGameY, aGameW, aGameH);
 			}
 		}
 #else
@@ -627,35 +655,36 @@ namespace
 		L.mBandTop = SDL_max(0.0f, aGameY);
 		L.mBandBottom = SDL_max(0.0f, aOutH - (aGameY + aGameH));
 		L.mValid = true;
+		L.mMargin = 2.0f;
 
 #ifdef __ANDROID__
-		// Device pixels: 1440p -> 30 px, 1080p -> 23 px.  On very narrow side
-		// bars (e.g. a 16:9 emulator window) the font is capped so that common
-		// 4-character labels still fit into two columns.
-		float aFontPx = SDL_roundf(aOutH * 0.021f);
-		if (aFontPx < 20.0f)
-			aFontPx = 20.0f;
-		if (aFontPx > 32.0f)
-			aFontPx = 32.0f;
-		if (L.mBandRight >= 260.0f && L.mBandRight < 420.0f && aFontPx > 27.0f)
-			aFontPx = 27.0f;
+		// Font from the real window height: 1440p -> 39 px, 1380p -> 37 px.
+		// A narrow left bar (common on 16:9 emulator windows / video-out) gets
+		// a reduced but still large font so the layout stays usable.
+		const bool aLeftUsable = L.mBandLeft >= 260.0f;
+		float aFontPx = SDL_roundf(aOutH * 0.027f);
+		if (aFontPx < 26.0f)
+			aFontPx = 26.0f;
+		if (aFontPx > 40.0f)
+			aFontPx = 40.0f;
+		if (aLeftUsable && L.mBandLeft < 430.0f && aFontPx > 34.0f)
+			aFontPx = 34.0f;
 		L.mFontPx = aFontPx;
 #else
 		L.mFontPx = 13.0f;
 #endif
-		// Touch rows grow with the font (>= 76 px at 1440p, i.e. slightly taller
-		// than the old 84 device-px rows at the previous 11 logical-px font).
-		L.mRowH = SDL_roundf(SDL_clamp(L.mFontPx * 2.9f, 68.0f, 96.0f));
-		L.mMargin = 2.0f;
+		// Touch rows/buttons are 80-110 px tall at 1440p (the PC toolkit's
+		// buttons are ~24 px on a 1080p desktop, so this is finger-sized).
+		L.mRowH = SDL_roundf(SDL_clamp(L.mFontPx * 2.6f, 80.0f, 110.0f));
 
-		// Dock into the right letterbox bar when it is wide enough; otherwise
-		// fall back to a fixed overlay flush against the right edge (recorded in
-		// ANDROID-PORT-UI-PERF.md: < 260 device px side bar => overlap the game).
-		L.mDocked = L.mBandRight >= 260.0f;
+		// Dock the panel into the left bar when it is wide enough; otherwise
+		// fall back to a fixed overlay flush against the left edge (documented
+		// in ANDROID-PORT-PANEL2.md: < 260 device px side bar => overlap game).
+		L.mDocked = L.mBandLeft >= 260.0f;
 		if (L.mDocked)
 		{
-			L.mPanelX = aGameX + aGameW + L.mMargin;
-			L.mPanelW = SDL_max(200.0f, L.mBandRight - L.mMargin * 2.0f);
+			L.mPanelX = L.mMargin;
+			L.mPanelW = SDL_max(200.0f, L.mBandLeft - L.mMargin * 2.0f);
 			L.mPanelY = L.mMargin;
 			L.mPanelH = SDL_max(200.0f, aOutH - L.mMargin * 2.0f);
 		}
@@ -664,34 +693,34 @@ namespace
 			L.mPanelW = SDL_clamp(aOutW * 0.36f, 300.0f, 560.0f);
 			if (L.mPanelW > aOutW - 8.0f)
 				L.mPanelW = aOutW - 8.0f;
-			L.mPanelX = aOutW - L.mPanelW - 4.0f;
+			L.mPanelX = 4.0f;
 			L.mPanelY = 4.0f;
 			L.mPanelH = SDL_max(200.0f, aOutH - 8.0f);
 		}
 
-		// Toggle button: centred in the left bar; if the bar is too narrow put
-		// it in the top-left corner over the game (still fixed).
-		if (L.mBandLeft >= 90.0f)
+		// Toggle button (only visible while the panel is closed): horizontally
+		// centred in the left bar; when there is no bar, top-left over the game.
+		if (L.mBandLeft >= 120.0f)
 		{
-			L.mToggleW = SDL_min(L.mBandLeft - 8.0f, SDL_max(140.0f, L.mFontPx * 7.5f));
+			L.mToggleW = SDL_min(L.mBandLeft - 8.0f, SDL_max(160.0f, L.mFontPx * 5.5f));
 			L.mToggleX = (L.mBandLeft - L.mToggleW) * 0.5f;
 		}
 		else
 		{
-			L.mToggleW = SDL_min(180.0f, aOutW * 0.22f);
+			L.mToggleW = SDL_min(200.0f, aOutW * 0.24f);
 			L.mToggleX = 4.0f;
 		}
-		L.mToggleH = SDL_roundf(L.mFontPx * 2.6f);
+		L.mToggleH = L.mRowH;
 		L.mToggleY = SDL_roundf(aOutH * 0.5f - L.mToggleH * 0.5f);
 
 		L.mFpsX = L.mToggleX;
 		L.mFpsW = L.mToggleW;
-		L.mFpsY = L.mToggleY + L.mToggleH + SDL_roundf(L.mFontPx * 0.35f);
-		L.mFpsH = SDL_roundf(L.mFontPx * 3.6f);
+		L.mFpsY = L.mToggleY + L.mToggleH + SDL_roundf(L.mFontPx * 0.4f);
+		L.mFpsH = SDL_roundf(L.mFontPx * 4.6f);
 
 #ifndef __ANDROID__
-		// Keep the old desktop-ish placement of the toggle when this file is
-		// ever compiled for Windows again (it is Android-only today).
+		// Keep a sane desktop placement if this file is ever compiled for
+		// Windows again (it is Android-only today).
 		L.mToggleW = ImGui::CalcTextSize("修改器").x + 22.0f;
 		L.mToggleH = L.mFontPx + 24.0f;
 		L.mToggleX = aOutW - L.mToggleW - 6.0f;
@@ -727,16 +756,16 @@ namespace
 
 		ImGuiStyle& aStyle = ImGui::GetStyle();
 		const float aFontPx = gLayout.mFontPx;
-		const float aPadY = SDL_max(4.0f, SDL_roundf(aFontPx * 0.28f));
+		const float aPadY = SDL_max(6.0f, SDL_roundf(aFontPx * 0.30f));
 
-		aStyle.WindowPadding = ImVec2(6.0f, 6.0f);
+		aStyle.WindowPadding = ImVec2(4.0f, 4.0f);
 		aStyle.FramePadding = ImVec2(ImGui::GetStyle().FramePadding.x, aPadY);
-		aStyle.FramePadding.x = SDL_max(6.0f, SDL_roundf(aFontPx * 0.30f));
-		aStyle.ItemSpacing = ImVec2(6.0f, 5.0f);
+		aStyle.FramePadding.x = SDL_max(8.0f, SDL_roundf(aFontPx * 0.32f));
+		aStyle.ItemSpacing = ImVec2(5.0f, 5.0f);
 		aStyle.ItemInnerSpacing = ImVec2(4.0f, 4.0f);
-		aStyle.CellPadding = ImVec2(6.0f, 5.0f);
-		aStyle.ScrollbarSize = SDL_max(18.0f, SDL_roundf(aFontPx * 0.8f));
-		aStyle.GrabMinSize = SDL_max(24.0f, SDL_roundf(aFontPx * 1.1f));
+		aStyle.CellPadding = ImVec2(6.0f, 6.0f);
+		aStyle.ScrollbarSize = SDL_max(26.0f, SDL_roundf(aFontPx * 0.92f));
+		aStyle.GrabMinSize = SDL_max(30.0f, SDL_roundf(aFontPx * 1.2f));
 		aStyle.WindowMinSize = ImVec2(80.0f, 40.0f);
 		aStyle.WindowTitleAlign = ImVec2(0.0f, 0.5f);
 		aStyle.WindowRounding = 4.0f;
@@ -822,16 +851,16 @@ namespace
 		// row must not widen the leading check box, otherwise common
 		// 4-character labels would stop fitting into two columns.
 		const float aFontPx = ImGui::GetFontSize();
-		const float aBox = SDL_roundf(aFontPx * 0.85f);
-		const float aLeftPad = SDL_roundf(aFontPx * 0.30f);
-		const float aGap = SDL_roundf(aFontPx * 0.18f);
+		const float aBox = SDL_roundf(aFontPx * 0.88f);
+		const float aLeftPad = SDL_roundf(aFontPx * 0.28f);
+		const float aGap = SDL_roundf(aFontPx * 0.16f);
 		const float aBoxX = aPos.x + aLeftPad;
 		const float aBoxY = aPos.y + (aH - aBox) * 0.5f;
 		aDraw->AddRect(ImVec2(aBoxX, aBoxY), ImVec2(aBoxX + aBox, aBoxY + aBox),
 			*theValue ? kAccent : IM_COL32(120, 132, 152, 255), 3.0f, 0, 2.0f);
 		if (*theValue)
-			aDraw->AddRectFilled(ImVec2(aBoxX + 3.0f, aBoxY + 3.0f),
-				ImVec2(aBoxX + aBox - 3.0f, aBoxY + aBox - 3.0f), kAccent, 2.0f);
+			aDraw->AddRectFilled(ImVec2(aBoxX + 4.0f, aBoxY + 4.0f),
+				ImVec2(aBoxX + aBox - 4.0f, aBoxY + aBox - 4.0f), kAccent, 2.0f);
 
 		const float aTextX = aBoxX + aBox + aGap;
 		const float aTextY = aPos.y + (aH - aFontPx) * 0.5f;
@@ -852,8 +881,8 @@ namespace
 	float CheckRowWidth(const char* theLabel)
 	{
 		const float aFontPx = ImGui::GetFontSize();
-		const float aPrefix = SDL_roundf(aFontPx * 0.30f) + SDL_roundf(aFontPx * 0.85f) +
-			SDL_roundf(aFontPx * 0.18f);
+		const float aPrefix = SDL_roundf(aFontPx * 0.28f) + SDL_roundf(aFontPx * 0.88f) +
+			SDL_roundf(aFontPx * 0.16f);
 		return aPrefix + ImGui::CalcTextSize(theLabel).x + 3.0f;
 	}
 
@@ -924,6 +953,12 @@ namespace
 		}
 	}
 
+	// Button wrapper used by the tabs (single place for shared sizing/logging).
+	bool LoggedButton(const char* theLabel, ImVec2 theSize = ImVec2(0.0f, 0.0f))
+	{
+		return ImGui::Button(theLabel, theSize);
+	}
+
 	// Two-column action buttons (labels that fit share a row, long ones take a
 	// full row).  Returns the clicked index or -1.
 	int DrawButtonGrid(const char* const* theLabels, int theCount)
@@ -943,16 +978,16 @@ namespace
 				ImGui::CalcTextSize(theLabels[i + 1]).x + aPadX * 2.0f <= aColW;
 			if (aFirstFits && aSecondFits)
 			{
-				if (ImGui::Button(theLabels[i], ImVec2(aColW, aBtnH)))
+				if (LoggedButton(theLabels[i], ImVec2(aColW, aBtnH)))
 					aClicked = i;
 				ImGui::SameLine();
-				if (ImGui::Button(theLabels[i + 1], ImVec2(aColW, aBtnH)))
+				if (LoggedButton(theLabels[i + 1], ImVec2(aColW, aBtnH)))
 					aClicked = i + 1;
 				i += 2;
 			}
 			else
 			{
-				if (ImGui::Button(theLabels[i], ImVec2(-1.0f, aBtnH)))
+				if (LoggedButton(theLabels[i], ImVec2(-1.0f, aBtnH)))
 					aClicked = i;
 				i++;
 			}
@@ -990,6 +1025,26 @@ namespace
 	{
 		ImGui::BeginChild(theId, ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_None);
 
+		// Each tab shares this child window; start a newly opened tab at the top.
+		if (gResetContentScroll)
+		{
+			ImGui::SetScrollY(0.0f);
+			gResetContentScroll = false;
+		}
+
+		// Scroll requests from the header buttons (▲ / ▼).
+		if (gScrollRequestPx != 0.0f)
+		{
+			float aTarget = ImGui::GetScrollY() + gScrollRequestPx;
+			const float aMax = ImGui::GetScrollMaxY();
+			if (aTarget < 0.0f)
+				aTarget = 0.0f;
+			if (aTarget > aMax)
+				aTarget = aMax;
+			ImGui::SetScrollY(aTarget);
+			gScrollRequestPx = 0.0f;
+		}
+
 		static bool sDragging = false;
 		static float sDragStartY = 0.0f;
 		static float sDragStartScroll = 0.0f;
@@ -1016,8 +1071,26 @@ namespace
 	}
 
 	// ------------------------------------------------------------------
-	// tabs
+	// shared small controls
 	// ------------------------------------------------------------------
+
+	void LabeledInputInt(const char* theLabel, int* theValue)
+	{
+		// Several labeled inputs share the same window: give the inner widget a
+		// unique ID stack entry or ImGui shows the "conflicting ID" assert.
+		ImGui::PushID(theLabel);
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted(theLabel);
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(-1.0f);
+		ImGui::InputInt("##value", theValue);
+		ImGui::PopID();
+	}
+
+	bool BigButton(const char* theLabel)
+	{
+		return LoggedButton(theLabel, ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f)));
+	}
 
 	void DrawStatusLine()
 	{
@@ -1029,115 +1102,41 @@ namespace
 
 		const int aMode = (int)gLawnApp->mGameMode;
 		Board* aBoard = GetBoard();
+		ImGui::PushTextWrapPos(0.0f);
 		if (aBoard == nullptr)
 		{
-			ImGui::PushTextWrapPos(0.0f);
-			ImGui::Text("模式 %d   场景：菜单（无棋盘）", aMode);
-			ImGui::PopTextWrapPos();
-			return;
+			ImGui::Text("模式 %d   场景：菜单", aMode);
 		}
-
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::Text("模式 %d   关卡 %d   场景 %d", aMode, aBoard->mLevel, (int)aBoard->mBackground);
-		ImGui::Text("阳光 %d   金币 %d",
-			gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : -1,
-			gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : -1);
-#ifdef __ANDROID__
+		else
 		{
-			int aPlants = 0;
-			int aPads = 0;
-			int aPots = 0;
-			int aPumpkins = 0;
-			int aZombies = 0;
-			Plant* aPlant = nullptr;
-			while (aBoard->IteratePlants(aPlant))
-			{
-				if (aPlant->mSeedType == SeedType::SEED_FLOWERPOT)
-					aPots++;
-				else if (aPlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
-					aPumpkins++;
-				else if (aPlant->mSeedType == SeedType::SEED_LILYPAD)
-					aPads++;
-				else
-					aPlants++;
-			}
-			Zombie* aZombie = nullptr;
-			while (aBoard->IterateZombies(aZombie))
-				aZombies++;
-			ImGui::Text("植物 %d  睡莲 %d  花盆 %d  南瓜头 %d  卡槽 %d  僵尸 %d",
-				aPlants, aPads, aPots, aPumpkins, gPvzToolkitBridge.slotCount, aZombies);
+			ImGui::Text("模式 %d   关卡 %d", aMode, aBoard->mLevel);
+			ImGui::Text("阳光 %d   金币 %d",
+				gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : -1,
+				gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : -1);
 		}
-#endif
+		if (gMessage[0] != 0 && ImGui::GetTime() < gMessageExpire)
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.72f, 0.30f, 1.0f));
+			ImGui::TextWrapped("%s", gMessage);
+			ImGui::PopStyleColor();
+		}
 		ImGui::PopTextWrapPos();
 	}
 
-	void DrawCheatsTab()
-	{
-		static const CheatDef sPlantCheats[] = {
-			{ "植物无敌", TK_CHEAT_PLANT_INVINCIBLE, TK_CHEAT_PLANT_WEAK },
-			{ "植物脆弱", TK_CHEAT_PLANT_WEAK, TK_CHEAT_PLANT_INVINCIBLE },
-			{ "立刻装填", TK_CHEAT_RELOAD_INSTANT, 0 },
-			{ "只投黄油", TK_CHEAT_BUTTER_ONLY, 0 },
-			{ "蘑菇睡醒", TK_CHEAT_MUSHROOM_AWAKE, 0 },
-		};
-		static const CheatDef sZombieCheats[] = {
-			{ "僵尸无敌", TK_CHEAT_ZOMBIE_INVINCIBLE, TK_CHEAT_ZOMBIE_WEAK },
-			{ "僵尸虚弱", TK_CHEAT_ZOMBIE_WEAK, TK_CHEAT_ZOMBIE_INVINCIBLE },
-			{ "暂停刷怪", TK_CHEAT_STOP_SPAWNING, 0 },
-			{ "停滞不前", TK_CHEAT_STOP_ZOMBIES, 0 },
-			{ "核弹无坑", TK_CHEAT_NO_CRATER, 0 },
-			{ "冰车无痕", TK_CHEAT_NO_ICE_TRAIL, 0 },
-			{ "丑椒不爆", TK_CHEAT_JACK_NO_EXPLODE, 0 },
-			{ "清除浓雾", TK_CHEAT_NO_FOG, 0 },
-		};
-		static const CheatDef sEconomyCheats[] = {
-			{ "自动收集", TK_CHEAT_AUTO_COLLECT, 0 },
-			{ "不掉战利品", TK_CHEAT_NO_LOOT, 0 },
-			{ "免费用卡", TK_CHEAT_FREE_PLANT, 0 },
-			{ "随意放置", TK_CHEAT_PLANT_ANYWHERE, 0 },
-			{ "无缝传送", TK_CHEAT_FAST_BELT, 0 },
-			{ "连续铲子", TK_CHEAT_LOCK_SHOVEL, 0 },
-			{ "解锁阳光", TK_CHEAT_UNLOCK_SUN, 0 },
-		};
-		static const CheatDef sMiscCheats[] = {
-			{ "后台运行", TK_CHEAT_BACKGROUND, 0 },
-			{ "存档只读", TK_CHEAT_READONLY, 0 },
-			{ "显示隐藏页面", TK_CHEAT_UNLOCK_LIMBO, 0 },
-			{ "罐子透视", TK_CHEAT_SEE_VASE, 0 },
-			{ "花肥x10", TK_CHEAT_FERTILIZER, 0 },
-			{ "杀虫剂x10", TK_CHEAT_BUG_SPRAY, 0 },
-			{ "树肥x10", TK_CHEAT_TREE_FOOD, 0 },
-			{ "巧克力x10", TK_CHEAT_CHOCOLATE, 0 },
-		};
-		static const CheatGroup sGroups[] = {
-			{ "植物", sPlantCheats, (int)(sizeof(sPlantCheats) / sizeof(sPlantCheats[0])) },
-			{ "僵尸", sZombieCheats, (int)(sizeof(sZombieCheats) / sizeof(sZombieCheats[0])) },
-			{ "经济 / 种植", sEconomyCheats, (int)(sizeof(sEconomyCheats) / sizeof(sEconomyCheats[0])) },
-			{ "杂项", sMiscCheats, (int)(sizeof(sMiscCheats) / sizeof(sMiscCheats[0])) },
-		};
-		DrawCheatGroups(sGroups, (int)(sizeof(sGroups) / sizeof(sGroups[0])));
-	}
+	// ------------------------------------------------------------------
+	// tab: 资源 (PC: 资源)
+	// ------------------------------------------------------------------
 
-	// Label to the left of a full-width numeric input.
-	void LabeledInputInt(const char* theLabel, int* theValue)
-	{
-		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted(theLabel);
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(-1.0f);
-		ImGui::InputInt("##value", theValue);
-	}
-
-	void DrawBattleTab()
+	void DrawResourceTab()
 	{
 		Board* aBoard = GetBoard();
 
-		ImGui::SeparatorText("资源");
+		ImGui::SeparatorText("数值");
 		int aSun = gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : 0;
 		LabeledInputInt("阳光", &aSun);
 		if (gPvzToolkitBridge.sun != nullptr && aSun != *gPvzToolkitBridge.sun)
 			*gPvzToolkitBridge.sun = aSun < 0 ? 0 : aSun;
-		if (ImGui::Button("+1000 阳光", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.8f))) && gPvzToolkitBridge.sun != nullptr)
+		if (BigButton("+1000 阳光") && gPvzToolkitBridge.sun != nullptr)
 			*gPvzToolkitBridge.sun += 1000;
 
 		int aCoins = gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : 0;
@@ -1145,7 +1144,6 @@ namespace
 		if (gPvzToolkitBridge.money != nullptr && aCoins != *gPvzToolkitBridge.money)
 			*gPvzToolkitBridge.money = aCoins < 0 ? 0 : aCoins;
 
-		ImGui::SeparatorText("关卡 / 轮数");
 		int aLevel = gPvzToolkitBridge.adventureLevel != nullptr ? *gPvzToolkitBridge.adventureLevel :
 			(aBoard != nullptr ? aBoard->mLevel : 0);
 		LabeledInputInt("关卡", &aLevel);
@@ -1163,7 +1161,66 @@ namespace
 		ImGui::TextDisabled("（%s）", IsEndlessIZE() ? "IZE：下一轮编号" : "仅生存 / 坚不可摧");
 		ImGui::PopTextWrapPos();
 
-		ImGui::SeparatorText("调试");
+		int aModeWrite = gPvzToolkitBridge.gameMode != nullptr ? *gPvzToolkitBridge.gameMode : (int)gLawnApp->mGameMode;
+		LabeledInputInt("游戏模式", &aModeWrite);
+		if (gPvzToolkitBridge.gameMode != nullptr && aModeWrite != *gPvzToolkitBridge.gameMode)
+			*gPvzToolkitBridge.gameMode = aModeWrite;
+
+		ImGui::SeparatorText("开卡 / 收集");
+		static const CheatDef sEconomyCheats[] = {
+			{ "自动收集", TK_CHEAT_AUTO_COLLECT, 0 },
+			{ "不掉战利品", TK_CHEAT_NO_LOOT, 0 },
+			{ "免费用卡", TK_CHEAT_FREE_PLANT, 0 },
+			{ "随意放置", TK_CHEAT_PLANT_ANYWHERE, 0 },
+			{ "无缝传送", TK_CHEAT_FAST_BELT, 0 },
+			{ "连续铲子", TK_CHEAT_LOCK_SHOVEL, 0 },
+			{ "解锁阳光", TK_CHEAT_UNLOCK_SUN, 0 },
+		};
+		static const CheatGroup sEconomyGroup[] = {
+			{ "经济 / 种植", sEconomyCheats, (int)(sizeof(sEconomyCheats) / sizeof(sEconomyCheats[0])) },
+		};
+		DrawCheatGroups(sEconomyGroup, 1);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("自动收集在 Android 上默认开启，可在此手动关闭。");
+		ImGui::PopTextWrapPos();
+
+		ImGui::SeparatorText("一次性操作");
+		{
+			static const char* aButtons[] = { "杀光僵尸", "清空植物", "通关存档", "直接过关" };
+			int aClicked = DrawButtonGrid(aButtons, 4);
+			if (aClicked == 0)
+			{
+				PushToolkitCommand(6, 0, 0, 0, 0);
+				SetMessage("已清空僵尸");
+			}
+			else if (aClicked == 1)
+			{
+				PushToolkitCommand(7, 0, 0, 0, 0);
+				SetMessage("已清空植物");
+			}
+			else if (aClicked == 2)
+			{
+				gPvzToolkitBridge.command = TK_COMMAND_UNLOCK_ALL;
+				SetMessage("已发送通关存档命令");
+			}
+			else if (aClicked == 3)
+			{
+				gPvzToolkitBridge.command = TK_COMMAND_DIRECT_WIN;
+				SetMessage("已发送直接过关命令");
+			}
+		}
+		ImGui::SeparatorText("棋盘");
+		if (aBoard == nullptr)
+		{
+			ImGui::TextDisabled("请先进入或读取关卡。");
+			return;
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::Text("行数 %d   列数 9   IZE %s", aBoard->StageHas6Rows() ? 6 : 5, IsIZE() ? "是" : "否");
+		ImGui::Text("泳池 %s   屋顶 %s", aBoard->StageHasPool() ? "是" : "否", aBoard->StageHasRoof() ? "是" : "否");
+		ImGui::Text("场上植物 %d", gPvzToolkitBridge.plantCount);
+		ImGui::Text("调试文字");
+		ImGui::PopTextWrapPos();
 		int aDebug = gPvzToolkitBridge.debugMode != nullptr ? *gPvzToolkitBridge.debugMode : 0;
 		static const char* aDebugNames[] = { "关闭", "僵尸生成", "音乐", "内存", "碰撞", "网格调试" };
 		ImGui::SetNextItemWidth(-1.0f);
@@ -1176,17 +1233,6 @@ namespace
 			}
 			ImGui::EndCombo();
 		}
-
-		int aFrameDuration = gPvzToolkitBridge.frameDuration != nullptr ? *gPvzToolkitBridge.frameDuration : 10;
-		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted("帧生成时间(毫秒)");
-		ImGui::SetNextItemWidth(-1.0f);
-		if (ImGui::SliderInt("##frameduration", &aFrameDuration, 1, 100) && gPvzToolkitBridge.frameDuration != nullptr)
-			*gPvzToolkitBridge.frameDuration = aFrameDuration;
-
-		bool aShowFPS = gLawnApp != nullptr && gLawnApp->mShowFPS;
-		if (TouchCheckRow("显示 FPS（游戏内计数）", &aShowFPS, ContentWidth()) && gLawnApp != nullptr)
-			gLawnApp->mShowFPS = aShowFPS;
 
 		ImGui::SeparatorText("性能");
 #ifdef __ANDROID__
@@ -1203,18 +1249,534 @@ namespace
 #else
 		ImGui::TextDisabled("性能日志仅在 Android 构建中可用。");
 #endif
+	}
 
-		ImGui::SeparatorText("棋盘");
+	// ------------------------------------------------------------------
+	// tab: 战场 (PC: 战场)
+	// ------------------------------------------------------------------
+
+	void PushPlantAt(int theRow, int theCol, int theSeed, int theImitater)
+	{
+		if (IsIZE())
+			PushToolkitCommand(14, theCol, theRow, theSeed, 0);
+		else
+			PushToolkitCommand(1, theRow, theCol, theSeed, theImitater);
+	}
+
+	void PutBaseAt(int theRow, int theCol)
+	{
+		Board* aBoard = GetBoard();
+		if (aBoard == nullptr)
+			return;
+		if (aBoard->StageHasRoof())
+			PushToolkitCommand(1, theRow, theCol, (int)SeedType::SEED_FLOWERPOT, 0);
+		else if (aBoard->StageHasPool() && (theRow == 2 || theRow == 3))
+			PushToolkitCommand(1, theRow, theCol, (int)SeedType::SEED_LILYPAD, 0);
+	}
+
+	void PlantSelected()
+	{
+		Board* aBoard = GetBoard();
 		if (aBoard == nullptr)
 		{
-			ImGui::TextDisabled("请先进入或读取关卡。");
+			SetMessage("请先进入关卡");
 			return;
 		}
+		const SeedTypeList& aSeeds = GetPlantSeeds();
+		if (gBattlePlant < 0 || gBattlePlant >= aSeeds.mCount)
+			gBattlePlant = 0;
+		const int aSeed = aSeeds.mItems[gBattlePlant];
+		const int aRows = aBoard->StageHas6Rows() ? 6 : 5;
+		const int aRowStart = gBattleRow < 0 ? 0 : gBattleRow;
+		const int aRowEnd = gBattleRow < 0 ? aRows : gBattleRow + 1;
+		const int aColStart = gBattleCol < 0 ? 0 : gBattleCol;
+		// 玉米加农炮占两列且不种在第九列（与 PC 修改器一致）
+		const bool aCannon = (aSeed == 47);
+		const int aColEnd = gBattleCol < 0 ? (aCannon ? 8 : 9) : gBattleCol + 1;
+		const int aColStep = aCannon ? 2 : 1;
+
+		int aPlaced = 0;
+		for (int r = aRowStart; r < aRowEnd; r++)
+		{
+			for (int c = aColStart; c < aColEnd; c += aColStep)
+			{
+				if (gQuickLineup && gBattleRow >= 0 && gBattleCol >= 0)
+					PutBaseAt(r, c);
+				PushPlantAt(r, c, aSeed, gBattleImitater ? 1 : 0);
+				aPlaced++;
+			}
+		}
+		SetMessage("已种下 %d 棵 %s", aPlaced, SeedName(aSeed));
+	}
+
+	void PutRowBase(int theBaseSeed)
+	{
+		Board* aBoard = GetBoard();
+		if (aBoard == nullptr)
+		{
+			SetMessage("请先进入关卡");
+			return;
+		}
+		const int aRows = aBoard->StageHas6Rows() ? 6 : 5;
+		const int aRow = gBattleRow < 0 ? 0 : gBattleRow;
+		int aCount = 0;
+		for (int r = aRow; r < (gBattleRow < 0 ? aRows : aRow + 1); r++)
+		{
+			for (int c = 0; c < 9; c++)
+			{
+				PushToolkitCommand(1, r, c, theBaseSeed, 0);
+				aCount++;
+			}
+		}
+		SetMessage("已放置 %d 个%s", aCount, SeedName(theBaseSeed));
+	}
+
+	void DrawBattleTab()
+	{
+		Board* aBoard = GetBoard();
+		if (aBoard == nullptr)
+		{
+			ImGui::TextDisabled("请先进入关卡。");
+			return;
+		}
+
+		const int aRows = aBoard->StageHas6Rows() ? 6 : 5;
+		if (gBattleRow >= aRows)
+			gBattleRow = aRows - 1;
+
+		ImGui::SeparatorText("目标行列");
+		const float aSpacing = ImGui::GetStyle().ItemSpacing.x;
+		const float aHalf = (ContentWidth() - aSpacing) * 0.5f;
+		char aRowLabel[32];
+		char aColLabel[32];
+		snprintf(aRowLabel, sizeof(aRowLabel), gBattleRow < 0 ? "所有行" : "行 %d", gBattleRow + 1);
+		snprintf(aColLabel, sizeof(aColLabel), gBattleCol < 0 ? "所有列" : "列 %d", gBattleCol + 1);
+
+		ImGui::SetNextItemWidth(aHalf);
+		if (ImGui::BeginCombo("##row", aRowLabel))
+		{
+			if (ImGui::Selectable("所有行", gBattleRow < 0))
+				gBattleRow = -1;
+			for (int i = 0; i < aRows; i++)
+			{
+				char aLabel[16];
+				snprintf(aLabel, sizeof(aLabel), "行 %d", i + 1);
+				if (ImGui::Selectable(aLabel, gBattleRow == i))
+					gBattleRow = i;
+			}
+			ImGui::EndCombo();
+		}
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(aHalf);
+		if (ImGui::BeginCombo("##col", aColLabel))
+		{
+			if (ImGui::Selectable("所有列", gBattleCol < 0))
+				gBattleCol = -1;
+			for (int i = 0; i < 9; i++)
+			{
+				char aLabel[16];
+				snprintf(aLabel, sizeof(aLabel), "列 %d", i + 1);
+				if (ImGui::Selectable(aLabel, gBattleCol == i))
+					gBattleCol = i;
+			}
+			ImGui::EndCombo();
+		}
+
+		ImGui::SeparatorText("植物");
+		const SeedTypeList& aSeeds = GetPlantSeeds();
+		if (gBattlePlant < 0 || gBattlePlant >= aSeeds.mCount)
+			gBattlePlant = 0;
+		ImGui::SetNextItemWidth(-1.0f);
+		if (ImGui::BeginCombo("##battleplant", SeedName(aSeeds.mItems[gBattlePlant])))
+		{
+			for (int i = 0; i < aSeeds.mCount; i++)
+			{
+				if (ImGui::Selectable(SeedName(aSeeds.mItems[i]), gBattlePlant == i))
+					gBattlePlant = i;
+			}
+			ImGui::EndCombo();
+		}
+		if (TouchCheckRow("模仿者", &gBattleImitater, ContentWidth()))
+		{
+		}
+		{
+			static const char* aButtons[] = { "种植物", "IZE 种植物" };
+			int aClicked = DrawButtonGrid(aButtons, IsIZE() ? 2 : 1);
+			if (aClicked == 0 || aClicked == 1)
+				PlantSelected();
+		}
+
+		ImGui::SeparatorText("僵尸");
+		const ZombieList& aZombies = GetSpawnableZombies();
+		if (gBattleZombie < 0 || gBattleZombie >= (int)NUM_ZOMBIE_TYPES)
+			gBattleZombie = (int)ZombieType::ZOMBIE_NORMAL;
+		ImGui::SetNextItemWidth(-1.0f);
+		if (ImGui::BeginCombo("##battlezombie", ZombieName(gBattleZombie)))
+		{
+			for (int i = 0; i < aZombies.mCount; i++)
+			{
+				int aZombie = aZombies.mItems[i];
+				if (ImGui::Selectable(ZombieName(aZombie), gBattleZombie == aZombie))
+					gBattleZombie = aZombie;
+			}
+			ImGui::EndCombo();
+		}
+		{
+			int aPlaced = 0;
+			static const char* aButtons[] = { "出僵尸", "IZE 出僵尸" };
+			int aClicked = DrawButtonGrid(aButtons, IsIZE() ? 2 : 1);
+			if (aClicked == 0 || aClicked == 1)
+			{
+				const int aRowStart = gBattleRow < 0 ? 0 : gBattleRow;
+				const int aRowEnd = gBattleRow < 0 ? aRows : gBattleRow + 1;
+				const int aColStart = gBattleCol < 0 ? 0 : gBattleCol;
+				const int aColEnd = gBattleCol < 0 ? 9 : gBattleCol + 1;
+				for (int r = aRowStart; r < aRowEnd; r++)
+				{
+					for (int c = aColStart; c < aColEnd; c++)
+					{
+						if (IsIZE())
+							PushToolkitCommand(15, c, r, gBattleZombie, 0);
+						else
+							PushToolkitCommand(2, r, c, gBattleZombie, 0);
+						aPlaced++;
+					}
+				}
+				SetMessage("已放出 %d 只 %s", aPlaced, ZombieName(gBattleZombie));
+			}
+		}
+
+		ImGui::SeparatorText("场地");
+		{
+			static const char* aSiteButtons[] = { "召唤僵王", "搭梯子", "冒墓碑", "放钉耙" };
+			int aClicked = DrawButtonGrid(aSiteButtons, 4);
+			const int aRow = gBattleRow < 0 ? 0 : gBattleRow;
+			const int aCol = gBattleCol < 0 ? 0 : gBattleCol;
+			if (aClicked == 0)
+			{
+				PushToolkitCommand(5, aRow, 0, 0, 0);
+				SetMessage("已召唤僵王");
+			}
+			else if (aClicked == 1)
+			{
+				PushToolkitCommand(4, aRow, aCol, 0, 0);
+				SetMessage("已放置梯子");
+			}
+			else if (aClicked == 2)
+			{
+				PushToolkitCommand(3, aRow, aCol, 0, 0);
+				SetMessage("已放置墓碑");
+			}
+			else if (aClicked == 3)
+			{
+				PushToolkitCommand(13, aRow, aCol, 0, 0);
+				SetMessage("已放置钉耙");
+			}
+		}
+
+		ImGui::SeparatorText("清除");
+		{
+			static const char* aClearButtons[] = { "清僵尸", "清植物", "清场地物件", "清墓碑等" };
+			int aClicked = DrawButtonGrid(aClearButtons, 4);
+			if (aClicked == 0)
+			{
+				PushToolkitCommand(6, 0, 0, 0, 0);
+				SetMessage("已清空僵尸");
+			}
+			else if (aClicked == 1)
+			{
+				PushToolkitCommand(7, 0, 0, 0, 0);
+				SetMessage("已清空植物");
+			}
+			else if (aClicked == 2)
+			{
+				PushToolkitCommand(8, 0, 0, 0, 0);
+				SetMessage("已清空场地物件");
+			}
+			else if (aClicked == 3)
+			{
+				unsigned int aGraveMask = (1u << GRIDITEM_GRAVESTONE) | (1u << GRIDITEM_LADDER) | (1u << GRIDITEM_RAKE);
+				PushToolkitCommand(11, (int)aGraveMask, 0, 0, 0);
+				SetMessage("已清除墓碑/梯子/钉耙");
+			}
+		}
+
+		ImGui::SeparatorText("作弊开关");
+		static const CheatDef sPlantCheats[] = {
+			{ "植物无敌", TK_CHEAT_PLANT_INVINCIBLE, TK_CHEAT_PLANT_WEAK },
+			{ "植物脆弱", TK_CHEAT_PLANT_WEAK, TK_CHEAT_PLANT_INVINCIBLE },
+			{ "立刻装填", TK_CHEAT_RELOAD_INSTANT, 0 },
+			{ "只投黄油", TK_CHEAT_BUTTER_ONLY, 0 },
+			{ "蘑菇睡醒", TK_CHEAT_MUSHROOM_AWAKE, 0 },
+		};
+		static const CheatDef sZombieCheats[] = {
+			{ "僵尸无敌", TK_CHEAT_ZOMBIE_INVINCIBLE, TK_CHEAT_ZOMBIE_WEAK },
+			{ "僵尸虚弱", TK_CHEAT_ZOMBIE_WEAK, TK_CHEAT_ZOMBIE_INVINCIBLE },
+			{ "暂停刷怪", TK_CHEAT_STOP_SPAWNING, 0 },
+			{ "停滞不前", TK_CHEAT_STOP_ZOMBIES, 0 },
+			{ "核弹无坑", TK_CHEAT_NO_CRATER, 0 },
+			{ "冰车无痕", TK_CHEAT_NO_ICE_TRAIL, 0 },
+			{ "丑椒不爆", TK_CHEAT_JACK_NO_EXPLODE, 0 },
+		};
+		static const CheatGroup sGroups[] = {
+			{ "植物 / 僵尸", sPlantCheats, (int)(sizeof(sPlantCheats) / sizeof(sPlantCheats[0])) },
+			{ "僵尸行为", sZombieCheats, (int)(sizeof(sZombieCheats) / sizeof(sZombieCheats[0])) },
+		};
+		DrawCheatGroups(sGroups, (int)(sizeof(sGroups) / sizeof(sGroups[0])));
+
 		ImGui::PushTextWrapPos(0.0f);
-		ImGui::Text("行数 %d   列数 9   IZE %s", aBoard->StageHas6Rows() ? 6 : 5, IsIZE() ? "是" : "否");
-		ImGui::Text("泳池 %s   屋顶 %s", aBoard->StageHasPool() ? "是" : "否", aBoard->StageHasRoof() ? "是" : "否");
+		ImGui::TextDisabled("小推车：PC 版独有，桥接表未提供该字段。");
 		ImGui::PopTextWrapPos();
 	}
+
+	// ------------------------------------------------------------------
+	// tab: 阵型 (PC: 阵型)
+	// ------------------------------------------------------------------
+
+	void SmartLadder(bool theImitaterOnly)
+	{
+		int aCount = 0;
+		for (int i = 0; i < gPvzToolkitBridge.plantCount; i++)
+		{
+			if (gPvzToolkitBridge.plantType[i] != (int)SeedType::SEED_PUMPKINSHELL)
+				continue;
+			if (gPvzToolkitBridge.plantCol[i] <= 0)
+				continue;
+			if (theImitaterOnly && gPvzToolkitBridge.plantImitater[i] == 0)
+				continue;
+			PushToolkitCommand(4, gPvzToolkitBridge.plantRow[i], gPvzToolkitBridge.plantCol[i], 0, 0);
+			aCount++;
+		}
+		SetMessage("智能搭梯：%d 个南瓜头", aCount);
+	}
+
+	void AppendLineupText(size_t& theUsed, const char* theText)
+	{
+		if (theUsed >= sizeof(gLineupCode) - 1)
+			return;
+		int aWritten = snprintf(gLineupCode + theUsed, sizeof(gLineupCode) - theUsed, "%s", theText);
+		if (aWritten <= 0)
+			return;
+		theUsed += (size_t)aWritten;
+		if (theUsed >= sizeof(gLineupCode))
+			theUsed = sizeof(gLineupCode) - 1;
+	}
+
+	void CaptureLineup()
+	{
+		gLineupCode[0] = 0;
+		size_t aUsed = 0;
+		AppendLineupText(aUsed, "PVZLINEUP1\n");
+		char aLine[128];
+		for (int i = 0; i < gPvzToolkitBridge.plantCount; i++)
+		{
+			snprintf(aLine, sizeof(aLine), "P,%d,%d,%d,%d,%d\n",
+				gPvzToolkitBridge.plantType[i], gPvzToolkitBridge.plantRow[i],
+				gPvzToolkitBridge.plantCol[i], gPvzToolkitBridge.plantImitater[i] != 0 ? 1 : 0,
+				gPvzToolkitBridge.plantAwake[i] != 0 ? 1 : 0);
+			AppendLineupText(aUsed, aLine);
+		}
+		for (int i = 0; i < gPvzToolkitBridge.gridItemCount; i++)
+		{
+			snprintf(aLine, sizeof(aLine), "G,%d,%d,%d\n",
+				gPvzToolkitBridge.gridItemType[i], gPvzToolkitBridge.gridItemRow[i],
+				gPvzToolkitBridge.gridItemCol[i]);
+			AppendLineupText(aUsed, aLine);
+		}
+		SetMessage("已获取阵型代码（植物 %d / 场地 %d）",
+			gPvzToolkitBridge.plantCount, gPvzToolkitBridge.gridItemCount);
+	}
+
+	void ApplyLineup()
+	{
+		if (strncmp(gLineupCode, "PVZLINEUP1", 10) != 0)
+		{
+			SetMessage("阵型代码格式不对（应以 PVZLINEUP1 开头）");
+			return;
+		}
+
+		PushToolkitCommand(7, 0, 0, 0, 0);			// clear plants
+		PushToolkitCommand(8, 0, 0, 0, 0);			// clear grid items
+
+		// Parse a copy: the editable text box must stay intact for the user.
+		static char sParseBuffer[8192];
+		strncpy(sParseBuffer, gLineupCode, sizeof(sParseBuffer) - 1);
+		sParseBuffer[sizeof(sParseBuffer) - 1] = 0;
+
+		int aPlants = 0;
+		int aItems = 0;
+		char* aLine = sParseBuffer;
+		while (aLine != nullptr && *aLine != 0)
+		{
+			char* aNext = strchr(aLine, '\n');
+			if (aNext != nullptr)
+			{
+				*aNext = 0;
+				aNext++;
+			}
+			if (aLine[0] == 'P' && aLine[1] == ',')
+			{
+				int aType = 0, aRow = 0, aCol = 0, aImi = 0, aAwake = 1;
+				if (sscanf(aLine + 2, "%d,%d,%d,%d,%d", &aType, &aRow, &aCol, &aImi, &aAwake) == 5)
+				{
+					if (IsIZE())
+						PushToolkitCommand(14, aCol, aRow, aType, 0);
+					else
+						PushToolkitCommand(1, aRow, aCol, aType, aImi);
+					if (aAwake == 0)
+						PushToolkitCommand(12, aRow, aCol, 1, 0);
+					aPlants++;
+				}
+			}
+			else if (aLine[0] == 'G' && aLine[1] == ',')
+			{
+				int aType = 0, aRow = 0, aCol = 0;
+				if (sscanf(aLine + 2, "%d,%d,%d", &aType, &aRow, &aCol) == 3)
+				{
+					if (aType == GRIDITEM_GRAVESTONE)
+						PushToolkitCommand(3, aRow, aCol, 0, 0);
+					else if (aType == GRIDITEM_LADDER)
+						PushToolkitCommand(4, aRow, aCol, 0, 0);
+					else if (aType == GRIDITEM_RAKE)
+						PushToolkitCommand(13, aRow, aCol, 0, 0);
+					aItems++;
+				}
+			}
+			aLine = aNext;
+		}
+		SetMessage("已布置阵型：植物 %d / 场地 %d", aPlants, aItems);
+	}
+
+	void DrawFormationTab()
+	{
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("与 PC 修改器一致：快捷布阵模式、智能搭梯、水路睡莲/屋顶花盆、重置场地、阵型代码。");
+		ImGui::PopTextWrapPos();
+
+		ImGui::SeparatorText("快捷布阵");
+		if (TouchCheckRow("快捷布阵模式（自动铺底）", &gQuickLineup, ContentWidth()))
+		{
+		}
+		if (TouchCheckRow("水路自动铺睡莲", &gLineupAutoLily, ContentWidth()))
+		{
+		}
+		if (TouchCheckRow("屋顶自动铺花盆", &gLineupAutoPot, ContentWidth()))
+		{
+		}
+
+		{
+			static const char* aButtons[] = { "睡莲铺满行", "花盆铺满行" };
+			int aClicked = DrawButtonGrid(aButtons, 2);
+			if (aClicked == 0)
+			{
+				if (GetBoard() != nullptr && GetBoard()->StageHasPool())
+					PutRowBase((int)SeedType::SEED_LILYPAD);
+				else
+					SetMessage("当前关卡没有水路");
+			}
+			else if (aClicked == 1)
+			{
+				if (GetBoard() != nullptr && GetBoard()->StageHasRoof())
+					PutRowBase((int)SeedType::SEED_FLOWERPOT);
+				else
+					SetMessage("当前关卡不是屋顶");
+			}
+		}
+
+		{
+			static const char* aButtons[] = { "智能搭梯", "仅模仿者南瓜头搭梯", "重置场地" };
+			int aClicked = DrawButtonGrid(aButtons, 3);
+			if (aClicked == 0)
+				SmartLadder(false);
+			else if (aClicked == 1)
+				SmartLadder(true);
+			else if (aClicked == 2)
+			{
+				PushToolkitCommand(7, 0, 0, 0, 0);
+				PushToolkitCommand(8, 0, 0, 0, 0);
+				SetMessage("已重置场地（清空植物与场地物件）");
+			}
+		}
+		if (BigButton("切换场地背景"))
+		{
+			PushToolkitCommand(10, 0, 0, 0, 0);
+			SetMessage("已切换场地背景");
+		}
+
+		ImGui::SeparatorText("指定下一关 IZE 阵型");
+		if (!IsEndlessIZE())
+			ImGui::TextDisabled("仅在 IZE 无尽类模式可用。");
+		else if (gPvzToolkitBridge.nextIzFormation == nullptr)
+			ImGui::TextDisabled("桥接未就绪。");
+		else
+		{
+			static const char* aNames[] = {
+				"随机", "输出", "爆炸", "倾斜", "穿透", "回复", "综合", "控制", "即死"
+			};
+			int aCurrent = *gPvzToolkitBridge.nextIzFormation;
+			int aSelected = aCurrent < 0 ? 0 : (aCurrent > 7 ? 8 : aCurrent + 1);
+			ImGui::SetNextItemWidth(-1.0f);
+			if (ImGui::BeginCombo("##formation", aNames[aSelected]))
+			{
+				for (int i = 0; i < 9; i++)
+				{
+					if (ImGui::Selectable(aNames[i], aSelected == i))
+						gFormation = i - 1;
+				}
+				ImGui::EndCombo();
+			}
+			if (BigButton("应用阵型"))
+				*gPvzToolkitBridge.nextIzFormation = gFormation;
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextDisabled("当前 %d（随机 = -1）", *gPvzToolkitBridge.nextIzFormation);
+			ImGui::PopTextWrapPos();
+			if (BigButton("恢复随机"))
+				*gPvzToolkitBridge.nextIzFormation = -1;
+		}
+
+		ImGui::SeparatorText("阵型代码");
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("格式：首行 PVZLINEUP1；P,植物,行,列,模仿者,唤醒；G,物件,行,列");
+		ImGui::PopTextWrapPos();
+		ImGui::InputTextMultiline("##lineup", gLineupCode, sizeof(gLineupCode),
+			ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 3.0f)));
+		{
+			static const char* aButtons[] = { "获取代码", "复制导出", "粘贴导入", "布置阵型" };
+			int aClicked = DrawButtonGrid(aButtons, 4);
+			if (aClicked == 0)
+			{
+				CaptureLineup();
+			}
+			else if (aClicked == 1)
+			{
+				if (gLineupCode[0] == 0)
+					CaptureLineup();
+				if (SDL_SetClipboardText(gLineupCode))
+					SetMessage("阵型代码已复制到剪贴板");
+				else
+					SetMessage("复制失败");
+			}
+			else if (aClicked == 2)
+			{
+				char* aClip = SDL_GetClipboardText();
+				if (aClip != nullptr)
+				{
+					strncpy(gLineupCode, aClip, sizeof(gLineupCode) - 1);
+					gLineupCode[sizeof(gLineupCode) - 1] = 0;
+					SDL_free(aClip);
+					SetMessage("已从剪贴板粘贴");
+				}
+				else
+					SetMessage("剪贴板为空");
+			}
+			else if (aClicked == 3)
+				ApplyLineup();
+		}
+	}
+
+	// ------------------------------------------------------------------
+	// tab: 卡槽 (PC: 卡槽)
+	// ------------------------------------------------------------------
 
 	void DrawSlotsTab()
 	{
@@ -1227,13 +1789,13 @@ namespace
 		}
 
 		const int aSlotCount = gPvzToolkitBridge.slotCount;
-		const float aTouchRowH = SDL_roundf(gLayout.mRowH * 0.72f);
+		const float aTouchRowH = SDL_roundf(gLayout.mRowH * 0.62f);
 
 		if (ImGui::BeginTable("##slots", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
 		{
-			ImGui::TableSetupColumn("格", ImGuiTableColumnFlags_WidthFixed, SDL_roundf(gLayout.mFontPx * 1.9f));
+			ImGui::TableSetupColumn("格", ImGuiTableColumnFlags_WidthFixed, SDL_roundf(gLayout.mFontPx * 1.5f));
 			ImGui::TableSetupColumn("卡片", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("价格", ImGuiTableColumnFlags_WidthFixed, SDL_roundf(gLayout.mFontPx * 3.2f));
+			ImGui::TableSetupColumn("价格", ImGuiTableColumnFlags_WidthFixed, SDL_roundf(gLayout.mFontPx * 2.6f));
 			ImGui::TableHeadersRow();
 
 			for (int i = 0; i < aSlotCount; i++)
@@ -1259,7 +1821,7 @@ namespace
 		if (gSlotIndex < 0 || gSlotIndex >= aSlotCount)
 			gSlotIndex = 0;
 
-		ImGui::SeparatorText("替换卡片");
+		ImGui::SeparatorText("换卡片并改价");
 		ImGui::PushTextWrapPos(0.0f);
 		ImGui::Text("正在编辑第 %d 格（共 %d 格）", gSlotIndex + 1, aSlotCount);
 		ImGui::PopTextWrapPos();
@@ -1289,10 +1851,9 @@ namespace
 				}
 				ImGui::EndCombo();
 			}
-			if (TouchCheckRow("模仿者", &gSlotImitater, ContentWidth()))
-			{
-			}
-			aPreview = SeedName(aSeeds.mItems[gSlotSeed]);		}
+			TouchCheckRow("模仿者", &gSlotImitater, ContentWidth());
+			aPreview = SeedName(aSeeds.mItems[gSlotSeed]);
+		}
 		else
 		{
 			const ZombieCardList& aCards = GetZombieCards();
@@ -1314,16 +1875,26 @@ namespace
 			aPreview = aPreviewBuffer;
 		}
 
-		if (ImGui::Button("应用卡片到该格", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
+		int aCardCost = gPvzToolkitBridge.packetCost[gSlotIndex];
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted("新价格");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(-1.0f);
+		ImGui::InputInt("##slotcost", &aCardCost);
+		if (LoggedButton("换卡片并改价", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.9f))))
 		{
 			int* aType = gPvzToolkitBridge.packetType[gSlotIndex];
 			int* aImitater = gPvzToolkitBridge.packetImitater[gSlotIndex];
 			if (aType != nullptr && aImitater != nullptr)
 			{
+				// Cost table index == card's "seed" number for both plant cards
+				// and IZE plant-numbered zombie cards (PC toolkit does the same).
+				int aCostIndex = 0;
 				if (gSlotKind == 0)
 				{
 					const SeedTypeList& aSeeds = GetPlantSeeds();
 					int aSeed = aSeeds.mItems[gSlotSeed];
+					aCostIndex = aSeed;
 					if (gSlotImitater)
 					{
 						*aType = (int)SeedType::SEED_IMITATER;
@@ -1338,13 +1909,17 @@ namespace
 				else
 				{
 					const ZombieCardList& aCards = GetZombieCards();
-					*aType = aCards.mItems[gSlotSeed];
+					aCostIndex = aCards.mItems[gSlotSeed];
+					*aType = aCostIndex;
 					*aImitater = -1;
 				}
+				SetCardCost(aCostIndex, aCardCost < 0 ? 0 : aCardCost);
+				SetMessage("第 %d 格已换成 %s（价格 %d）", gSlotIndex + 1, aPreview, aCardCost);
 			}
 		}
 		ImGui::PushTextWrapPos(0.0f);
 		ImGui::TextDisabled("→ %s", aPreview);
+		ImGui::TextDisabled("当前价 %d", gPvzToolkitBridge.packetCost[gSlotIndex]);
 		ImGui::PopTextWrapPos();
 
 		ImGui::SeparatorText("卡片价格");
@@ -1405,10 +1980,11 @@ namespace
 			gCostValueDirty = false;
 		}
 		LabeledInputInt("新价格", &gCostValue);
-		if (ImGui::Button("设置价格", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.8f))))
+		if (BigButton("设置价格"))
 		{
 			int aNewCost = gCostValue < 0 ? 0 : (gCostValue > 999999 ? 999999 : gCostValue);
 			SetCardCost(aIndex, aNewCost);
+			SetMessage("价格已设为 %d", aNewCost);
 			gCostValueDirty = true;
 		}
 		ImGui::PushTextWrapPos(0.0f);
@@ -1416,47 +1992,27 @@ namespace
 		ImGui::PopTextWrapPos();
 	}
 
-	void DrawFormationTab()
+	// ------------------------------------------------------------------
+	// tab: 出怪 (PC: 出怪)
+	// ------------------------------------------------------------------
+
+	void InitSpawnAllow()
 	{
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextDisabled("强制指定下一轮的 IZE 阵型主题；随机 = 按正常的加权随机规则。");
-		ImGui::PopTextWrapPos();
-		if (!IsEndlessIZE())
-		{
-			ImGui::TextDisabled("仅在 IZE 无尽类模式可用。");
+		if (gSpawnAllowInit)
 			return;
-		}
-		if (gPvzToolkitBridge.nextIzFormation == nullptr)
+		gSpawnAllowInit = true;
+		bool* aAllowed = (bool*)gPvzToolkitBridge.spawnType;
+		if (aAllowed != nullptr)
 		{
-			ImGui::TextDisabled("桥接未就绪。");
-			return;
+			for (int i = 0; i < 33; i++)
+				gSpawnAllow[i] = aAllowed[i];
 		}
-
-		static const char* aNames[] = {
-			"随机", "输出", "爆炸", "倾斜", "穿透", "回复", "综合", "控制", "即死"
-		};
-		int aCurrent = *gPvzToolkitBridge.nextIzFormation;
-		int aSelected = aCurrent < 0 ? 0 : (aCurrent > 7 ? 8 : aCurrent + 1);
-		ImGui::SetNextItemWidth(-1.0f);
-		if (ImGui::BeginCombo("##formation", aNames[aSelected]))
+		else
 		{
-			for (int i = 0; i < 9; i++)
-			{
-				if (ImGui::Selectable(aNames[i], aSelected == i))
-					gFormation = i - 1;
-			}
-			ImGui::EndCombo();
+			static const int aDefault[] = { 0, 2, 3, 4, 5, 6, 7, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 32 };
+			for (int i = 0; i < (int)(sizeof(aDefault) / sizeof(aDefault[0])); i++)
+				gSpawnAllow[aDefault[i]] = true;
 		}
-
-		if (ImGui::Button("应用阵型", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
-			*gPvzToolkitBridge.nextIzFormation = gFormation;
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextDisabled("当前 %d", *gPvzToolkitBridge.nextIzFormation);
-		ImGui::PopTextWrapPos();
-
-		ImGui::Separator();
-		if (ImGui::Button("恢复随机", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
-			*gPvzToolkitBridge.nextIzFormation = -1;
 	}
 
 	void DrawSpawnTab()
@@ -1467,132 +2023,215 @@ namespace
 			ImGui::TextDisabled("请先进入关卡。");
 			return;
 		}
-
-		const int aRows = aBoard->StageHas6Rows() ? 6 : 5;
-		if (gSpawnRow >= aRows)
-			gSpawnRow = aRows - 1;
-
-		ImGui::SeparatorText("目标");
-		const float aSpacing = ImGui::GetStyle().ItemSpacing.x;
-		const float aHalf = (ContentWidth() - aSpacing) * 0.5f;
-		char aRowLabel[32];
-		char aColLabel[32];
-		snprintf(aRowLabel, sizeof(aRowLabel), "行 %d", gSpawnRow + 1);
-		snprintf(aColLabel, sizeof(aColLabel), "列 %d", gSpawnCol + 1);
-
-		ImGui::SetNextItemWidth(aHalf);
-		if (ImGui::BeginCombo("##row", aRowLabel))
+		if (gPvzToolkitBridge.spawnList == nullptr)
 		{
-			for (int i = 0; i < aRows; i++)
-			{
-				char aLabel[16];
-				snprintf(aLabel, sizeof(aLabel), "行 %d", i + 1);
-				if (ImGui::Selectable(aLabel, gSpawnRow == i))
-					gSpawnRow = i;
-			}
-			ImGui::EndCombo();
+			ImGui::TextDisabled("桥接未就绪（出怪列表不可用）。");
+			return;
 		}
-		ImGui::SameLine();
-		ImGui::SetNextItemWidth(aHalf);
-		if (ImGui::BeginCombo("##col", aColLabel))
+		InitSpawnAllow();
+
+		const int* aSpawn = (const int*)gPvzToolkitBridge.spawnList;
+
+		ImGui::SeparatorText("出怪详情");
 		{
-			for (int i = 0; i < 9; i++)
+			int aTotal = 0;
+			int aWaves = 0;
+			char aWaveText[512];
+			size_t aUsed = 0;
+			aWaveText[0] = 0;
+			int aCounts[33] = {};
+			for (int w = 0; w < 20; w++)
 			{
-				char aLabel[16];
-				snprintf(aLabel, sizeof(aLabel), "列 %d", i + 1);
-				if (ImGui::Selectable(aLabel, gSpawnCol == i))
-					gSpawnCol = i;
+				int aWaveCount = 0;
+				for (int i = 0; i < 50; i++)
+				{
+					int aZombie = aSpawn[w * 50 + i];
+					if (aZombie < 0)
+						break;
+					aWaveCount++;
+					if (aZombie < 33)
+						aCounts[aZombie]++;
+				}
+				aTotal += aWaveCount;
+				if (aWaveCount > 0)
+					aWaves++;
+				if (w < 10 && aUsed < sizeof(aWaveText) - 16)
+					aUsed += (size_t)snprintf(aWaveText + aUsed, sizeof(aWaveText) - aUsed, "%s%d", w == 0 ? "" : ",", aWaveCount);
 			}
-			ImGui::EndCombo();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::Text("已读取 20 波：共 %d 只，非空波 %d", aTotal, aWaves);
+			ImGui::TextDisabled("前10波数量：%s", aWaveText);
+			ImGui::PopTextWrapPos();
+
+			char aDetail[512];
+			size_t aDetailUsed = 0;
+			aDetail[0] = 0;
+			for (int z = 0; z < 33 && aDetailUsed < sizeof(aDetail) - 32; z++)
+			{
+				if (aCounts[z] > 0)
+				{
+					aDetailUsed += (size_t)snprintf(aDetail + aDetailUsed, sizeof(aDetail) - aDetailUsed,
+						"%sx%d ", ZombieName(z), aCounts[z]);
+				}
+			}
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextDisabled("%s", aDetail);
+			ImGui::PopTextWrapPos();
 		}
 
-		const ZombieList& aZombies = GetSpawnableZombies();
-		if (gSpawnZombie < 0 || gSpawnZombie >= (int)NUM_ZOMBIE_TYPES)
-			gSpawnZombie = (int)ZombieType::ZOMBIE_NORMAL;
+		ImGui::SeparatorText("出怪类型（用于填充）");
+		{
+			static const int aTypes[] = {
+				2, 3, 4, 5, 6,
+				7, 8, 11, 12, 14,
+				15, 16, 17, 18, 19,
+				20, 21, 22, 23, 32,
+			};
+			const float aSpacing = ImGui::GetStyle().ItemSpacing.x;
+			const float aContentW = ContentWidth();
+			const float aColW = (aContentW - aSpacing) * 0.5f;
+			int i = 0;
+			while (i < (int)(sizeof(aTypes) / sizeof(aTypes[0])))
+			{
+				int aTypesLeft = (int)(sizeof(aTypes) / sizeof(aTypes[0])) - i;
+				bool aPair = false;
+				if (aTypesLeft >= 2)
+				{
+					const char* aZ0 = ZombieName(aTypes[i]);
+					const char* aZ1 = ZombieName(aTypes[i + 1]);
+					if (CheckRowWidth(aZ0) <= aColW && CheckRowWidth(aZ1) <= aColW)
+						aPair = true;
+				}
+				if (aPair)
+				{
+					bool aValue0 = gSpawnAllow[aTypes[i]];
+					if (TouchCheckRow(ZombieName(aTypes[i]), &aValue0, aColW))
+						gSpawnAllow[aTypes[i]] = aValue0;
+					ImGui::SameLine();
+					bool aValue1 = gSpawnAllow[aTypes[i + 1]];
+					if (TouchCheckRow(ZombieName(aTypes[i + 1]), &aValue1, aColW))
+						gSpawnAllow[aTypes[i + 1]] = aValue1;
+					i += 2;
+				}
+				else
+				{
+					bool aValue = gSpawnAllow[aTypes[i]];
+					if (TouchCheckRow(ZombieName(aTypes[i]), &aValue, aContentW))
+						gSpawnAllow[aTypes[i]] = aValue;
+					i++;
+				}
+			}
+		}
+
+		ImGui::SeparatorText("填充出怪列表");
+		{
+			static const char* aButtons[] = { "均匀填充", "随机填充", "全部允许", "全部禁止" };
+			int aClicked = DrawButtonGrid(aButtons, 4);
+			if (aClicked == 2)
+			{
+				for (int i = 0; i < 33; i++)
+					gSpawnAllow[i] = true;
+			}
+			else if (aClicked == 3)
+			{
+				for (int i = 0; i < 33; i++)
+					gSpawnAllow[i] = false;
+			}
+			else if (aClicked == 0)
+				FillSpawnList(false);
+			else if (aClicked == 1)
+				FillSpawnList(true);
+		}
+
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("写入出怪列表后，仅影响当前轮剩余波次；下一轮由游戏重新生成。");
+		ImGui::PopTextWrapPos();
+
+		ImGui::SeparatorText("变速");
+		int aFrameDuration = gPvzToolkitBridge.frameDuration != nullptr ? *gPvzToolkitBridge.frameDuration : 10;
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted("帧生成时间(毫秒)");
 		ImGui::SetNextItemWidth(-1.0f);
-		if (ImGui::BeginCombo("##zombie", ZombieName(gSpawnZombie)))
-		{
-			for (int i = 0; i < aZombies.mCount; i++)
-			{
-				int aZombie = aZombies.mItems[i];
-				if (ImGui::Selectable(ZombieName(aZombie), gSpawnZombie == aZombie))
-					gSpawnZombie = aZombie;
-			}
-			ImGui::EndCombo();
-		}
-
-		const SeedTypeList& aSeeds = GetPlantSeeds();
-		if (gSpawnPlant < 0 || gSpawnPlant >= aSeeds.mCount)
-			gSpawnPlant = 0;
-		ImGui::SetNextItemWidth(-1.0f);
-		if (ImGui::BeginCombo("##spawnplant", SeedName(aSeeds.mItems[gSpawnPlant])))
-		{
-			for (int i = 0; i < aSeeds.mCount; i++)
-			{
-				if (ImGui::Selectable(SeedName(aSeeds.mItems[i]), gSpawnPlant == i))
-					gSpawnPlant = i;
-			}
-			ImGui::EndCombo();
-		}
-
-		ImGui::SeparatorText("出怪");
-		{
-			static const char* aSpawnButtons[] = { "出僵尸", "种植物", "IZE 出僵尸", "IZE 种植物" };
-			int aClicked = DrawButtonGrid(aSpawnButtons, IsIZE() ? 4 : 2);
-			if (aClicked == 0)
-				PushToolkitCommand(2, gSpawnRow, gSpawnCol, gSpawnZombie, 0);
-			else if (aClicked == 1)
-				PushToolkitCommand(1, gSpawnRow, gSpawnCol, aSeeds.mItems[gSpawnPlant], 0);
-			else if (aClicked == 2)
-				PushToolkitCommand(15, gSpawnCol, gSpawnRow, gSpawnZombie, 0);
-			else if (aClicked == 3)
-				PushToolkitCommand(14, gSpawnCol, gSpawnRow, aSeeds.mItems[gSpawnPlant], 0);
-		}
-
-		ImGui::SeparatorText("场地");
-		{
-			static const char* aSiteButtons[] = { "召唤僵王", "放梯子", "放墓碑", "放钉耙" };
-			int aClicked = DrawButtonGrid(aSiteButtons, 4);
-			if (aClicked == 0)
-				PushToolkitCommand(5, gSpawnRow, 0, 0, 0);
-			else if (aClicked == 1)
-				PushToolkitCommand(4, gSpawnRow, gSpawnCol, 0, 0);
-			else if (aClicked == 2)
-				PushToolkitCommand(3, gSpawnRow, gSpawnCol, 0, 0);
-			else if (aClicked == 3)
-				PushToolkitCommand(13, gSpawnRow, gSpawnCol, 0, 0);
-		}
-
-		ImGui::SeparatorText("清除");
-		{
-			static const char* aClearButtons[] = { "清僵尸", "清植物", "清场地物件", "清墓碑等" };
-			int aClicked = DrawButtonGrid(aClearButtons, 4);
-			if (aClicked == 0)
-				PushToolkitCommand(6, 0, 0, 0, 0);
-			else if (aClicked == 1)
-				PushToolkitCommand(7, 0, 0, 0, 0);
-			else if (aClicked == 2)
-				PushToolkitCommand(8, 0, 0, 0, 0);
-			else if (aClicked == 3)
-			{
-				unsigned int aGraveMask = (1u << GRIDITEM_GRAVESTONE) | (1u << GRIDITEM_LADDER) | (1u << GRIDITEM_RAKE);
-				PushToolkitCommand(11, (int)aGraveMask, 0, 0, 0);
-			}
-		}
+		if (ImGui::SliderInt("##frameduration", &aFrameDuration, 1, 100) && gPvzToolkitBridge.frameDuration != nullptr)
+			*gPvzToolkitBridge.frameDuration = aFrameDuration;
 	}
+
+	void FillSpawnList(bool theRandom)
+	{
+		if (gPvzToolkitBridge.spawnList == nullptr)
+			return;
+
+		int aTypes[33];
+		int aTypeCount = 0;
+		for (int i = 0; i < 33; i++)
+			if (gSpawnAllow[i])
+				aTypes[aTypeCount++] = i;
+		if (aTypeCount == 0)
+		{
+			SetMessage("请先选择至少一种僵尸");
+			return;
+		}
+
+		int* aSpawn = (int*)gPvzToolkitBridge.spawnList;
+		for (int i = 0; i < 20 * 50; i++)
+			aSpawn[i] = -1;
+
+		int aTotal = 0;
+		int aPick = 0;
+		for (int w = 0; w < 20; w++)
+		{
+			int aCount = 4 + (w / 2);
+			if (w == 9 || w == 19)
+				aCount *= 2;
+			if (aCount > 50)
+				aCount = 50;
+			for (int i = 0; i < aCount; i++)
+			{
+				int aType;
+				if (theRandom)
+					aType = aTypes[(int)(SDL_rand((Sint32)aTypeCount))];
+				else
+					aType = aTypes[aPick++ % aTypeCount];
+				aSpawn[w * 50 + i] = aType;
+				aTotal++;
+			}
+		}
+
+		// Also publish the allowed-type flags the game reads.
+		bool* aAllowed = (bool*)gPvzToolkitBridge.spawnType;
+		if (aAllowed != nullptr)
+		{
+			for (int i = 0; i < 33; i++)
+				aAllowed[i] = gSpawnAllow[i];
+		}
+
+		SetMessage("已填充 %d 只僵尸（%s）", aTotal, theRandom ? "随机" : "均匀");
+	}
+
+	// ------------------------------------------------------------------
+	// tab: 杂项 (PC: 杂项)
+	// ------------------------------------------------------------------
 
 	void DrawMiscTab()
 	{
-		ImGui::SeparatorText("一次性存档操作");
-		if (ImGui::Button("解锁全部", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
-			gPvzToolkitBridge.command = TK_COMMAND_UNLOCK_ALL;
-		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextDisabled("50 关、全部模式、金币、商店植物");
-		ImGui::PopTextWrapPos();
-		if (ImGui::Button("直接过关", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
-			gPvzToolkitBridge.command = TK_COMMAND_DIRECT_WIN;
+		ImGui::SeparatorText("作弊开关");
+		static const CheatDef sMiscCheats[] = {
+			{ "后台运行", TK_CHEAT_BACKGROUND, 0 },
+			{ "存档只读", TK_CHEAT_READONLY, 0 },
+			{ "隐藏页面", TK_CHEAT_UNLOCK_LIMBO, 0 },
+			{ "罐子透视", TK_CHEAT_SEE_VASE, 0 },
+			{ "清除浓雾", TK_CHEAT_NO_FOG, 0 },
+			{ "花肥x10", TK_CHEAT_FERTILIZER, 0 },
+			{ "杀虫剂x10", TK_CHEAT_BUG_SPRAY, 0 },
+			{ "树肥x10", TK_CHEAT_TREE_FOOD, 0 },
+			{ "巧克力x10", TK_CHEAT_CHOCOLATE, 0 },
+		};
+		static const CheatGroup sMiscGroups[] = {
+			{ "游戏", sMiscCheats, (int)(sizeof(sMiscCheats) / sizeof(sMiscCheats[0])) },
+		};
+		DrawCheatGroups(sMiscGroups, 1);
 
-		ImGui::SeparatorText("音乐");
+		ImGui::SeparatorText("背景音乐");
 		static const char* aMusicNames[] = {
 			"-", "草地漫步（白天）", "月下谷物（黑夜）", "水之墓（泳池）", "僵雾墓园（浓雾）",
 			"啃食屋顶（屋顶）", "选择你的种子", "疯狂戴夫主题曲", "禅境花园",
@@ -1601,42 +2240,45 @@ namespace
 		};
 		int aTuneCount = (int)MusicTune::NUM_MUSIC_TUNES;
 		int aTune = gMusicTune;
-		if (aTune < 1 || aTune >= aTuneCount)
+		if (aTune < 1 || aTune >= aTuneCount || aTune >= 14)
 			aTune = 1;
 		ImGui::SetNextItemWidth(-1.0f);
 		if (ImGui::BeginCombo("##music", aMusicNames[aTune]))
 		{
-			for (int i = 1; i < aTuneCount && i < 16; i++)
+			for (int i = 1; i < aTuneCount && i < 14; i++)
 			{
 				if (ImGui::Selectable(aMusicNames[i], gMusicTune == i))
 					gMusicTune = i;
 			}
 			ImGui::EndCombo();
 		}
-		if (ImGui::Button("播放", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.8f))))
+		if (BigButton("播放音乐"))
 			PushToolkitCommand(9, gMusicTune, 0, 0, 0);
 
-		ImGui::SeparatorText("面板");
-		if (ImGui::Button("隐藏面板", ImVec2(-1.0f, SDL_roundf(gLayout.mRowH * 0.85f))))
-			gVisible = false;
-
-		ImGui::Separator();
+		ImGui::SeparatorText("存档 / 信息");
 		ImGui::PushTextWrapPos(0.0f);
-		ImGui::TextDisabled("游戏内修改器面板与外部 PC 修改器共用桥接表。");
+		ImGui::TextDisabled("存档文件夹：");
+		ImGui::TextWrapped("%s", gPvzToolkitBridge.appDataPath);
 		ImGui::TextDisabled("桥接 %s v%u 大小 %u", gPvzToolkitBridge.magic, gPvzToolkitBridge.version, gPvzToolkitBridge.size);
+		ImGui::TextDisabled("游戏内修改器与外部 PC 修改器共用桥接表。");
+		ImGui::PopTextWrapPos();
+
+		ImGui::SeparatorText("面板");
+		if (BigButton("隐藏面板"))
+			gVisible = false;
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("面板内容可上下拖动滚动，也可用标题栏的 上/下 按钮。");
 		ImGui::PopTextWrapPos();
 	}
 
 	// ------------------------------------------------------------------
-	// left band: fixed toggle button + live FPS readout
+	// left band: fixed toggle button + live FPS readout (panel closed only)
 	// ------------------------------------------------------------------
 
 	void DrawLeftBand()
 	{
 		const OverlayLayout& L = gLayout;
-		const float aSpacing = SDL_roundf(L.mFontPx * 0.3f);
 
-		// toggle button
 		ImGui::SetNextWindowPos(ImVec2(L.mToggleX, L.mToggleY), ImGuiCond_Always);
 		ImGui::SetNextWindowSize(ImVec2(L.mToggleW, L.mToggleH), ImGuiCond_Always);
 		ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -1652,12 +2294,12 @@ namespace
 			gButtonRect[2] = aPos.x + L.mToggleW;
 			gButtonRect[3] = aPos.y + L.mToggleH;
 
-			ImGui::PushStyleColor(ImGuiCol_Button, gVisible ? ImVec4(0.55f, 0.20f, 0.16f, 0.95f) : ImVec4(0.85f, 0.45f, 0.10f, 0.96f));
-			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, gVisible ? ImVec4(0.68f, 0.27f, 0.20f, 0.98f) : ImVec4(0.95f, 0.55f, 0.15f, 0.98f));
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.45f, 0.10f, 0.96f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95f, 0.55f, 0.15f, 0.98f));
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.75f, 0.35f, 0.05f, 1.0f));
 			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
-			if (ImGui::Button(gVisible ? "关闭" : "修改器", ImVec2(-1.0f, -1.0f)))
-				gVisible = !gVisible;
+			if (ImGui::Button("修改器", ImVec2(-1.0f, -1.0f)))
+				gVisible = true;
 			ImGui::PopStyleColor(4);
 		}
 		ImGui::End();
@@ -1680,7 +2322,7 @@ namespace
 				ImGui::Text("FPS %d", aSnapshot.mFPS);
 				ImGui::PopStyleColor();
 				ImGui::Text("%.1f ms", aSnapshot.mFrameMs);
-				if (L.mFpsH >= L.mFontPx * 3.0f)
+				if (L.mFpsH >= L.mFontPx * 4.0f)
 					ImGui::TextDisabled("绘制 %.1f", SDL_max(0.0f, (float)(aSnapshot.mDrawMs - aSnapshot.mPresentMs)));
 #else
 				ImGui::TextDisabled("FPS --");
@@ -1690,8 +2332,6 @@ namespace
 			ImGui::PopStyleVar();
 			ImGui::PopStyleColor();
 		}
-
-		(void)aSpacing;
 	}
 
 	// ------------------------------------------------------------------
@@ -1700,13 +2340,13 @@ namespace
 
 	void DrawTabStrip()
 	{
-		static const char* sTabs[] = { "作弊", "战场", "卡槽", "阵型", "出怪", "杂项" };
+		static const char* sTabs[] = { "资源", "战场", "阵型", "卡槽", "出怪", "杂项" };
 		const int aTabCount = 6;
 		const float aSpacing = 4.0f;
 		const float aContentW = ContentWidth();
-		const float aMinBtnW = ImGui::CalcTextSize("作弊").x + ImGui::GetStyle().FramePadding.x * 2.0f;
+		const float aMinBtnW = ImGui::CalcTextSize("资源").x + ImGui::GetStyle().FramePadding.x * 2.0f;
 		const int aPerRow = (aTabCount * (aMinBtnW + aSpacing) - aSpacing <= aContentW) ? 6 : 3;
-		const float aBtnH = SDL_roundf(SDL_max(gLayout.mFontPx * 1.9f, gLayout.mRowH * 0.75f));
+		const float aBtnH = SDL_roundf(SDL_max(gLayout.mFontPx * 1.9f, gLayout.mRowH * 0.72f));
 		const float aBtnW = (aContentW - (aPerRow - 1) * aSpacing) / aPerRow;
 
 		for (int i = 0; i < aTabCount; i++)
@@ -1729,25 +2369,54 @@ namespace
 
 	void DrawPanelHeader(bool* theOpen)
 	{
-		const float aHeaderH = SDL_roundf(gLayout.mRowH * 0.85f);
-		const ImVec2 aPos = ImGui::GetCursorScreenPos();
 		const float aContentW = ContentWidth();
+		const float aHeaderH = SDL_roundf(gLayout.mRowH * 0.78f);
+		const float aHeader2H = SDL_roundf(gLayout.mRowH * 0.62f);
 
-		const float aTextY = aPos.y + (aHeaderH - ImGui::GetTextLineHeight()) * 0.5f;
-		ImGui::SetCursorScreenPos(ImVec2(aPos.x + 4.0f, aTextY));
-		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.55f, 1.0f));
-		ImGui::TextUnformatted("PvZ 修改器");
-		ImGui::PopStyleColor();
+		// ---- row 1: title + close ----
+		{
+			const ImVec2 aPos = ImGui::GetCursorScreenPos();
+			const float aTextY = aPos.y + (aHeaderH - ImGui::GetTextLineHeight()) * 0.5f;
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x + 4.0f, aTextY));
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.55f, 1.0f));
+			ImGui::TextUnformatted("PvZ 修改器");
+			ImGui::PopStyleColor();
 
-		const float aBtnW = SDL_min(aContentW * 0.34f, ImGui::CalcTextSize("关闭").x + gLayout.mFontPx * 1.4f);
-		ImGui::SetCursorScreenPos(ImVec2(aPos.x + aContentW - aBtnW, aPos.y));
-		ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.16f, 0.14f, 1.0f));
-		ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.22f, 0.18f, 1.0f));
-		if (ImGui::Button("关闭", ImVec2(aBtnW, aHeaderH)))
-			*theOpen = false;
-		ImGui::PopStyleColor(2);
+			const float aBtnW = SDL_min(aContentW * 0.34f, ImGui::CalcTextSize("关闭").x + gLayout.mFontPx * 1.2f);
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x + aContentW - aBtnW, aPos.y));
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.16f, 0.14f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.58f, 0.22f, 0.18f, 1.0f));
+			if (ImGui::Button("关闭", ImVec2(aBtnW, aHeaderH)))
+				*theOpen = false;
+			ImGui::PopStyleColor(2);
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x, aPos.y + aHeaderH + ImGui::GetStyle().ItemSpacing.y));
+		}
 
-		ImGui::SetCursorScreenPos(ImVec2(aPos.x, aPos.y + aHeaderH + ImGui::GetStyle().ItemSpacing.y));
+		// ---- row 2: live FPS + scroll up/down buttons ----
+		{
+			const ImVec2 aPos = ImGui::GetCursorScreenPos();
+			const float aTextY = aPos.y + (aHeader2H - ImGui::GetTextLineHeight()) * 0.5f;
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x + 4.0f, aTextY));
+#ifdef __ANDROID__
+			AndroidDebug::PerfSnapshot aSnapshot = {};
+			AndroidDebug::PerfGetSnapshot(&aSnapshot);
+			ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.98f, 0.72f, 0.30f, 1.0f));
+			ImGui::Text("FPS %d  %.1fms", aSnapshot.mFPS, aSnapshot.mFrameMs);
+			ImGui::PopStyleColor();
+#else
+			ImGui::TextDisabled("FPS --");
+#endif
+
+			const float aBtnW = SDL_roundf(gLayout.mFontPx * 1.55f);
+			const float aBtnH = aHeader2H;
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x + aContentW - aBtnW * 2.0f - 4.0f, aPos.y));
+			if (ImGui::Button("上", ImVec2(aBtnW, aBtnH)))
+				gScrollRequestPx = -gLayout.mPanelH * 0.55f;
+			ImGui::SameLine(0.0f, 4.0f);
+			if (ImGui::Button("下", ImVec2(aBtnW, aBtnH)))
+				gScrollRequestPx = gLayout.mPanelH * 0.55f;
+			ImGui::SetCursorScreenPos(ImVec2(aPos.x, aPos.y + aHeader2H + ImGui::GetStyle().ItemSpacing.y));
+		}
 	}
 
 	void DrawMainWindow()
@@ -1777,13 +2446,20 @@ namespace
 			DrawTabStrip();
 			ImGui::Spacing();
 
+			if (gLastTabShown != gCheatTab)
+			{
+				gLastTabShown = gCheatTab;
+				gResetContentScroll = true;
+				gScrollRequestPx = 0.0f;
+			}
+
 			BeginContentChild("##panel_content");
 			switch (gCheatTab)
 			{
-			case 0: DrawCheatsTab(); break;
+			case 0: DrawResourceTab(); break;
 			case 1: DrawBattleTab(); break;
-			case 2: DrawSlotsTab(); break;
-			case 3: DrawFormationTab(); break;
+			case 2: DrawFormationTab(); break;
+			case 3: DrawSlotsTab(); break;
 			case 4: DrawSpawnTab(); break;
 			default: DrawMiscTab(); break;
 			}
@@ -1815,9 +2491,9 @@ namespace PvzToolkitOverlay
 		ImGui_ImplSDLRenderer3_NewFrame();
 		ImGui_ImplSDL3_NewFrame();
 
-		// Device pixels: the overlay is rendered with SDL's logical presentation
-		// disabled (see BeginPixelRender), so ImGui must use the full window
-		// size in pixels and a 1:1 framebuffer scale.
+		// Device pixels: the overlay is rendered with a full-window viewport
+		// (see BeginPixelRender), so ImGui must use the full window size in
+		// pixels and a 1:1 framebuffer scale.
 		aIO.DisplaySize = ImVec2(gLayout.mOutW, gLayout.mOutH);
 		aIO.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
 
@@ -1836,9 +2512,10 @@ namespace PvzToolkitOverlay
 		if (ImGui::IsKeyPressed(ImGuiKey_F8, false))
 			gVisible = !gVisible;
 
-		DrawLeftBand();
 		if (gVisible)
 			DrawMainWindow();
+		else
+			DrawLeftBand();
 
 		ImGui::Render();
 	}
@@ -1867,7 +2544,8 @@ namespace PvzToolkitOverlay
 		float aPixelY = theY;
 		LogicalToPixel(theX, theY, aPixelX, aPixelY);
 
-		if (aPixelX >= gButtonRect[0] && aPixelX <= gButtonRect[2] &&
+		if (!gVisible &&
+			aPixelX >= gButtonRect[0] && aPixelX <= gButtonRect[2] &&
 			aPixelY >= gButtonRect[1] && aPixelY <= gButtonRect[3])
 		{
 			return true;
@@ -1917,18 +2595,80 @@ namespace PvzToolkitOverlay
 		ImGui_ImplSDL3_ProcessEvent(&aEvent);
 	}
 
+	void ApplyGameViewport(SDL_Renderer* theRenderer, int theLogicalWidth, int theLogicalHeight)
+	{
+#ifdef __ANDROID__
+		if (theRenderer == nullptr)
+			return;
+
+		int aOutW = 0;
+		int aOutH = 0;
+		if (!SDL_GetRenderOutputSize(theRenderer, &aOutW, &aOutH) || aOutW <= 0 || aOutH <= 0)
+			return;
+
+		const float aLogicalW = theLogicalWidth > 0 ? (float)theLogicalWidth :
+			(gLawnApp != nullptr && gLawnApp->mWidth > 0 ? (float)gLawnApp->mWidth : 800.0f);
+		const float aLogicalH = theLogicalHeight > 0 ? (float)theLogicalHeight :
+			(gLawnApp != nullptr && gLawnApp->mHeight > 0 ? (float)gLawnApp->mHeight : 600.0f);
+
+		float aGameX = 0.0f;
+		float aGameY = 0.0f;
+		float aGameW = aLogicalW;
+		float aGameH = aLogicalH;
+		ComputeGameRect((float)aOutW, (float)aOutH, aLogicalW, aLogicalH, aGameX, aGameY, aGameW, aGameH);
+
+		// SDL's render viewport is expressed in *scaled* render coordinates:
+		// with SDL_SetRenderScale(s) a viewport of (x,y,w,h) ends up at
+		// (x*s, y*s, w*s, h*s) in window pixels.  Pass the logical viewport so
+		// the game lands exactly at the right-aligned pixel rect.
+		const float aScale = aGameW / aLogicalW;
+		SDL_Rect aViewport = {};
+		aViewport.x = (int)SDL_lroundf(aGameX / aScale);
+		aViewport.y = (int)SDL_lroundf(aGameY / (aGameH / aLogicalH));
+		aViewport.w = theLogicalWidth > 0 ? theLogicalWidth : (int)aLogicalW;
+		aViewport.h = theLogicalHeight > 0 ? theLogicalHeight : (int)aLogicalH;
+		if (aViewport.w <= 0 || aViewport.h <= 0)
+			return;
+
+		SDL_SetRenderViewport(theRenderer, &aViewport);
+		SDL_SetRenderScale(theRenderer, aScale, aGameH / aLogicalH);
+		// The ImGui pass leaves its own clip rects behind; the game expects the
+		// clip rect of a fresh frame.
+		SDL_SetRenderClipRect(theRenderer, nullptr);
+
+		// Keep the overlay layout in sync even before the first Frame() call.
+		gLayout.mPixelSpace = true;
+		gLayout.mOutW = (float)aOutW;
+		gLayout.mOutH = (float)aOutH;
+		gLayout.mGameX = aGameX;
+		gLayout.mGameY = aGameY;
+		gLayout.mGameW = aGameW;
+		gLayout.mGameH = aGameH;
+		gLayout.mBandLeft = SDL_max(0.0f, aGameX);
+		gLayout.mBandRight = SDL_max(0.0f, (float)aOutW - (aGameX + aGameW));
+		gLayout.mBandTop = SDL_max(0.0f, aGameY);
+		gLayout.mBandBottom = SDL_max(0.0f, (float)aOutH - (aGameY + aGameH));
+#else
+		(void)theRenderer;
+		(void)theLogicalWidth;
+		(void)theLogicalHeight;
+#endif
+	}
+
 	void BeginPixelRender(SDL_Renderer* theRenderer)
 	{
 #ifdef __ANDROID__
 		if (theRenderer == nullptr || !gLayout.mPixelSpace)
 			return;
 
-		// Draw the overlay without SDL's 800x600 logical presentation so it can
-		// cover the whole window, letterbox bars included.
-		SDL_SetRenderLogicalPresentation(theRenderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
+		// Draw the overlay with a full-window viewport at a 1:1 scale so it can
+		// use the whole device surface (all the leftover space is the left bar).
+		SDL_SetRenderViewport(theRenderer, nullptr);
+		SDL_SetRenderScale(theRenderer, 1.0f, 1.0f);
+		SDL_SetRenderClipRect(theRenderer, nullptr);
 
-		// The game only clears/paints the 4:3 game area.  Repaint the letterbox
-		// bars opaque black so stale overlay pixels cannot smear there.
+		// The game only clears/paints its 4:3 area.  Repaint the unused space
+		// opaque black so stale overlay pixels cannot smear there.
 		SDL_SetRenderDrawBlendMode(theRenderer, SDL_BLENDMODE_NONE);
 		SDL_SetRenderDrawColor(theRenderer, 0, 0, 0, 255);
 		SDL_FRect aRects[4];
@@ -1956,9 +2696,8 @@ namespace PvzToolkitOverlay
 #ifdef __ANDROID__
 		if (theRenderer == nullptr || !gLayout.mPixelSpace)
 			return;
-		// Restore the game's letterboxed 800x600 presentation for the next frame.
-		SDL_SetRenderLogicalPresentation(theRenderer, theLogicalWidth, theLogicalHeight,
-			SDL_LOGICAL_PRESENTATION_LETTERBOX);
+		// Restore the game's right-aligned 800x600 viewport for the next frame.
+		ApplyGameViewport(theRenderer, theLogicalWidth, theLogicalHeight);
 #else
 		(void)theRenderer;
 		(void)theLogicalWidth;
@@ -1967,4 +2706,3 @@ namespace PvzToolkitOverlay
 	}
 } // namespace PvzToolkitOverlay
 
-#endif // _HAS_TOOLKIT_OVERLAY
