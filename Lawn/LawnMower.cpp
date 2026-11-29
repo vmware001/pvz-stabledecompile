@@ -350,8 +350,7 @@ void LawnMower::Draw(Graphics* g)
         {
             aMowerType = LawnMowerType::LAWNMOWER_SUPER_MOWER;
         }
-        SDL_DisplayID display = SDL_GetPrimaryDisplay();
-        float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+        float scale = ReanimatorCacheGetDisplayScale();
         g->mScaleX /= scale;
         g->mScaleY /= scale;
         mApp->mReanimatorCache->DrawCachedMower(g, 0.0f, 19.0f, aMowerType);
@@ -423,3 +422,4 @@ void LawnMower::EnableSuperMower(bool theEnable)
         mApp->ReanimationGet(mReanimID)->SetFramesForLayer("anim_tricked");
     }
 }
+

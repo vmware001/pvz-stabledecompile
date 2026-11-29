@@ -22,6 +22,15 @@ namespace Sexy
 		public:
 			SDL_Renderer* mRenderer;
 			SDL_Texture* GetTexture(Image* image);
+			// ---- 离屏缓存图专用元信息(ReanimatorCache 使用) ----
+			// 纹理内容相对逻辑像素的实际渲染倍率(高 DPI 机器上纹理过大时会自动降倍率,
+			// 绘制缓存图时按 显示器倍率/该倍率 补偿, 保证视觉尺寸不变)。
+			float			mCacheContentScale = 1.0f;
+			// 回读不可用时的倭瓜压扁兜底: 本图是“未压扁”的静态快照纹理,
+			// 由 Zombie::Draw 用纵向压缩的绘制矩形画出压扁效果(不是缩放活体动画)。
+			bool			mCacheSquishDrawFallback = false;
+			// 压扁兜底: 纹理中僵尸脚底所在 y(画布像素), 压缩时以该行为轴。
+			int				mCacheSquishFeetY = 0;
 		public:
 			SDL3Image(SDL_Renderer* renderer);
 			virtual ~SDL3Image();

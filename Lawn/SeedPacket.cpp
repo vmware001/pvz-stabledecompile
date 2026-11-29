@@ -295,8 +295,11 @@ void SeedPacketDrawSeed(Graphics* g, float x, float y, SeedType theSeedType, See
 		SeedType aLayoutSeedType = SeedPacketGetLayoutSeedType(theSeedType);
 		if (aLayoutSeedType == SeedType::SEED_ZOMBIE_BUNGEE)
 		{
-			// 缓存图中僵尸本体位于顶部区域, 只保留裁剪防止溢出, 不再上移
+			// 蹦极缓存图里本体画在 810 高框的靠下区域(= 图像 y 640*scale 处),
+			// 卡槽显示时把整张图向上移 180 逻辑像素, 本体正好落进卡片(与上游一致)。
+			// 注意: 这个 180 是和缓存图布局配套的, 改缓存图布局时必须同步改这里。
 			g->mClipRect.mY = y + theOffsetY + 10 + gSexyAppBase->mDDInterface->mWideScreenOffsetY;
+			y -= 180;
 		}
 		if (aLayoutSeedType == SeedType::SEED_ZOMBIE_POLEVAULTER)
 		{

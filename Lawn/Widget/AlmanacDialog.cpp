@@ -496,8 +496,7 @@ void AlmanacDialog::DrawZombies(Graphics* g)
 					g->mTransY -= 300;
 				}
 
-				SDL_DisplayID display = SDL_GetPrimaryDisplay();
-				float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+				float scale = ReanimatorCacheGetDisplayScale();
 
 				g->mScaleX /= scale;
 				g->mScaleY /= scale;

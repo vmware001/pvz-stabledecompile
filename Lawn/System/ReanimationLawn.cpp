@@ -10,6 +10,13 @@
 #include "../../Sexy.TodLib/FilterEffect.h"
 #include "../../Sexy.TodLib/Attachment.h"
 #include "../../Sexy.TodLib/EffectSystem.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <stdarg.h>
+#include <time.h>
+#include <math.h>
 
 //0x46EF00
 void ReanimatorCache::UpdateReanimationForVariation(Reanimation* theReanim, DrawVariation theDrawVariation, DrawFilterVariation theFilterVariation)
@@ -215,12 +222,149 @@ void ReanimatorCache::DrawReanimatorFrame(Graphics* g, float thePosX, float theP
 }
 
 //0x46F280
-// 某些机器的 SDL3 渲染后端(如 gpu 后端)不支持纹理回读, 读回失败时切换到纯软件缓存,
-// 避免 ConvertSDL3ImageToMemoryImage 解引用空 surface 崩溃(僵尸公敌模式必现)。
-static bool g_SDLCacheBroken = false;
+// ============================================================================
+// 离屏缓存诊断 / 回读能力 / 纹理创建降级
+//
+// 背景(2026-11 用户现场): 4K(3840x2160) 机器的 GetDisplayScale() = 3.6。旧实现把缓存
+// 纹理尺寸放大了两次(逻辑尺寸 x 倍率 x 倍率), 蹦极卡 200x810 变成 2592x10497 (~108MB),
+// 在部分显卡/显存上 SDL_CreateTexture 直接失败, 于是 g_SDLCacheBroken 被永久置真:
+// 蹦极卡空白、倭瓜压扁图返回 nullptr 不显示。
+// 现在:
+//   - 缓存纹理只放大一次(逻辑尺寸 x 倍率), 绘制时再缩回, 视觉与旧版一致, 显存降为 1/倍率;
+//   - 创建失败会逐级减半倍率重试, 失败原因写进安装目录 cache_diag.txt(追加式, 保留最近 3 次启动);
+//   - 回读失败不再返回空白图/空指针: 缓存图直接返回渲染好的 TARGET 纹理(绘制方按 SDL3Image 绘制),
+//     压扁图用“静态快照纹理 + 绘制时纵向压缩”兜底;
+//   - 启动时 LawnApp::MakeWindow 做一次 清屏->回读 探测, 失败则自动尝试其它渲染后端。
+// ============================================================================
+static bool g_SDLCacheBroken = false;             // 回读不可用(纹理兜底)
+static bool g_CacheTexturesUnavailable = false;   // TARGET 纹理完全创建不出来(仅记录)
+static int  g_CacheTextureFailureCount = 0;
+static int  g_CacheReadbackFailureCount = 0;
+static int  g_CacheReadbackOkCount = 0;
 
-static float GetDisplayScale()
+// ---- cache_diag.txt (追加式, 最多保留最近 3 次启动) ----
+static FILE* g_CacheDiagFile = nullptr;
+static bool  g_CacheDiagSessionBegun = false;
+static const char* const CACHE_DIAG_PATH = "cache_diag.txt";
+
+static void CacheDiagRotate()
 {
+	FILE* aFile = fopen(CACHE_DIAG_PATH, "rb");
+	if (aFile == nullptr) return;
+	fseek(aFile, 0, SEEK_END);
+	long aSize = ftell(aFile);
+	fseek(aFile, 0, SEEK_SET);
+	if (aSize <= 0) { fclose(aFile); remove(CACHE_DIAG_PATH); return; }
+	if (aSize > 1024 * 1024) { fclose(aFile); remove(CACHE_DIAG_PATH); return; }
+	std::string aContent;
+	aContent.resize((size_t)aSize);
+	size_t aRead = fread(&aContent[0], 1, (size_t)aSize, aFile);
+	fclose(aFile);
+	aContent.resize(aRead);
+	const std::string aMarker = "\n===== PvZ CacheDiag session";
+	size_t aSecondLast = std::string::npos;
+	size_t aLast = std::string::npos;
+	size_t aPos = 0;
+	while ((aPos = aContent.find(aMarker, aPos)) != std::string::npos)
+	{
+		aSecondLast = aLast;
+		aLast = aPos;
+		aPos += aMarker.size();
+	}
+	// 已有 3 段以上时丢掉最旧的, 只保留最近 2 段(本次启动写完正好 3 段)
+	if (aSecondLast != std::string::npos)
+		aContent = aContent.substr(aSecondLast + 1);
+	FILE* aOut = fopen(CACHE_DIAG_PATH, "wb");
+	if (aOut != nullptr)
+	{
+		fwrite(aContent.data(), 1, aContent.size(), aOut);
+		fclose(aOut);
+	}
+}
+
+namespace CacheDiag
+{
+	void Log(const char* theFormat, ...)
+	{
+		if (g_CacheDiagFile == nullptr)
+			g_CacheDiagFile = fopen(CACHE_DIAG_PATH, "a");
+		char aBuffer[1024];
+		va_list aArgs;
+		va_start(aArgs, theFormat);
+		vsnprintf(aBuffer, sizeof(aBuffer), theFormat, aArgs);
+		va_end(aArgs);
+		if (g_CacheDiagFile != nullptr)
+		{
+			fprintf(g_CacheDiagFile, "%s\n", aBuffer);
+			fflush(g_CacheDiagFile);
+		}
+		// 控制台/logcat 一行摘要(Windows GUI 程序控制台不可见, 调试器下可见)
+		printf("[CacheDiag] %s\n", aBuffer);
+	}
+
+	void SessionBegin()
+	{
+		if (g_CacheDiagSessionBegun) return;
+		g_CacheDiagSessionBegun = true;
+		CacheDiagRotate();
+		char aVersion[64] = "(none)";
+		FILE* aVersionFile = fopen("version.txt", "rb");
+		if (aVersionFile != nullptr)
+		{
+			if (fgets(aVersion, sizeof(aVersion), aVersionFile) != nullptr)
+			{
+				size_t aLen = strlen(aVersion);
+				while (aLen > 0 && (aVersion[aLen - 1] == '\n' || aVersion[aLen - 1] == '\r'))
+					aVersion[--aLen] = '\0';
+			}
+			fclose(aVersionFile);
+		}
+		time_t aNow = time(nullptr);
+		struct tm* aLocal = localtime(&aNow);
+		char aTime[64] = "?";
+		if (aLocal != nullptr) strftime(aTime, sizeof(aTime), "%Y-%m-%d %H:%M:%S", aLocal);
+		CacheDiag::Log("===== PvZ CacheDiag session %s =====", aTime);
+		CacheDiag::Log("build=%s %s mode=%s version=%s sdl=%d.%d.%d",
+			__DATE__, __TIME__,
+#ifdef _DEBUG
+			"Debug",
+#else
+			"Release",
+#endif
+			aVersion, SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
+	}
+}
+
+static bool CacheDiagEnvFlag(const char* theName)
+{
+	const char* aValue = getenv(theName);
+	return aValue != nullptr && aValue[0] != '\0' && strcmp(aValue, "0") != 0;
+}
+
+// 测试用: PVZ_FORCE_DISPLAY_SCALE=3.6 可在任意机器上模拟 4K/高 DPI 现场
+static float GetForcedDisplayScale()
+{
+	static int sInit = 0;
+	static float sValue = 0.0f;
+	if (!sInit)
+	{
+		sInit = 1;
+		const char* aEnv = getenv("PVZ_FORCE_DISPLAY_SCALE");
+		if (aEnv != nullptr && aEnv[0] != '\0')
+		{
+			float aValue = (float)atof(aEnv);
+			if (aValue > 0.1f) sValue = aValue;
+		}
+	}
+	return sValue;
+}
+
+// 缓存图与绘制共用的“显示器倍率”。注意: 所有缓存图生成尺寸、以及绘制时除以倍率的地方
+// 必须使用同一个值(不要各自去读 displayMode), 否则高 DPI 机器上尺寸/偏移会错位。
+float ReanimatorCacheGetDisplayScale()
+{
+	float aForced = GetForcedDisplayScale();
+	if (aForced > 0.0f) return aForced;
 	SDL_DisplayID display = SDL_GetPrimaryDisplay();
 	const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
 	if (mode == nullptr || mode->h <= 0)
@@ -228,31 +372,226 @@ static float GetDisplayScale()
 	return (float)mode->h / 600.0f;
 }
 
-// 缓存用空白图: GPU 模式返回 SDL3Image(纹理), 读回不可用时返回清空的 MemoryImage(软件)
-MemoryImage* ReanimatorCache::MakeBlankSDL3Image(int theWidth, int theHeight)
+static int g_RendererMaxTextureSize = -1;
+static int GetRendererMaxTextureSize()
 {
-	float scale = GetDisplayScale();
-	theWidth *= scale;
-	theHeight *= scale;
-
-	SDL3Image* aImage = new SDL3Image(LawnApp::mSDLRenderer);
-	aImage->mWidth = theWidth;
-	aImage->mHeight = theHeight;
-	aImage->mD3DData = SDL_CreateTexture(LawnApp::mSDLRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, aImage->mWidth, aImage->mHeight);
-	if (aImage->mD3DData == nullptr)
+	if (g_RendererMaxTextureSize >= 0) return g_RendererMaxTextureSize;
+	const char* aEnv = getenv("PVZ_FORCE_MAX_TEX_SIZE");
+	if (aEnv != nullptr && aEnv[0] != '\0')
 	{
-		// 纹理创建失败(超大显示器/驱动限制): 后续改用软件缓存
-		g_SDLCacheBroken = true;
+		int aValue = atoi(aEnv);
+		g_RendererMaxTextureSize = aValue > 0 ? aValue : 0;
+		return g_RendererMaxTextureSize;
+	}
+	g_RendererMaxTextureSize = 0;
+	if (LawnApp::mSDLRenderer != nullptr)
+	{
+		SDL_PropertiesID aProps = SDL_GetRendererProperties(LawnApp::mSDLRenderer);
+		if (aProps != 0)
+		{
+			Sint64 aValue = SDL_GetNumberProperty(aProps, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+			if (aValue > 0 && aValue < 4 * 1024 * 1024) g_RendererMaxTextureSize = (int)aValue;
+		}
+	}
+	return g_RendererMaxTextureSize;
+}
+
+void ReanimatorCacheResetRendererInfo()
+{
+	g_RendererMaxTextureSize = -1;
+}
+
+// 启动探测: 用一张小 TARGET 纹理做 清屏->回读, 判断当前渲染器能否回读纹理。
+bool ReanimatorCacheProbeReadback(SDL_Renderer* theRenderer, char* theOutDetail, int theDetailSize)
+{
+	if (theOutDetail != nullptr && theDetailSize > 0) theOutDetail[0] = '\0';
+	if (theRenderer == nullptr)
+	{
+		if (theOutDetail != nullptr) snprintf(theOutDetail, theDetailSize, "renderer=null");
+		return false;
+	}
+	const int PROBE_SIZE = 16;
+	SDL_Texture* aTexture = SDL_CreateTexture(theRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, PROBE_SIZE, PROBE_SIZE);
+	if (aTexture == nullptr)
+	{
+		if (theOutDetail != nullptr)
+			snprintf(theOutDetail, theDetailSize, "CreateTexture(16x16 TARGET) failed: %s", SDL_GetError());
+		return false;
+	}
+	SDL_Texture* aOldTarget = SDL_GetRenderTarget(theRenderer);
+	bool aOk = false;
+	if (!SDL_SetRenderTarget(theRenderer, aTexture))
+	{
+		if (theOutDetail != nullptr)
+			snprintf(theOutDetail, theDetailSize, "SetRenderTarget failed: %s", SDL_GetError());
 	}
 	else
 	{
-		SDL_SetTextureBlendMode((SDL_Texture*)aImage->mD3DData, SDL_BLENDMODE_BLEND);
+		SDL_SetRenderDrawColor(theRenderer, 37, 91, 163, 201);
+		SDL_RenderClear(theRenderer);
+		SDL_Surface* aSurface = SDL_RenderReadPixels(theRenderer, nullptr);
+		if (aSurface == nullptr)
+		{
+			if (theOutDetail != nullptr)
+				snprintf(theOutDetail, theDetailSize, "ReadPixels failed: %s", SDL_GetError());
+		}
+		else
+		{
+			Uint8 aR = 0, aG = 0, aB = 0, aA = 0;
+			bool aReadPixel = aSurface->w >= PROBE_SIZE && aSurface->h >= PROBE_SIZE &&
+				SDL_ReadSurfacePixel(aSurface, PROBE_SIZE / 2, PROBE_SIZE / 2, &aR, &aG, &aB, &aA);
+			bool aColorOk = aReadPixel && abs((int)aR - 37) <= 3 && abs((int)aG - 91) <= 3 &&
+				abs((int)aB - 163) <= 3 && abs((int)aA - 201) <= 3;
+			aOk = aColorOk;
+			if (theOutDetail != nullptr)
+			{
+				const char* aFormatName = SDL_GetPixelFormatName(aSurface->format);
+				snprintf(theOutDetail, theDetailSize, "surface=%dx%d fmt=%s pitch=%d pixel=%d,%d,%d,%d expected=37,91,163,201 %s",
+					aSurface->w, aSurface->h, aFormatName ? aFormatName : "?", aSurface->pitch,
+					(int)aR, (int)aG, (int)aB, (int)aA, aOk ? "OK" : "MISMATCH");
+			}
+			SDL_DestroySurface(aSurface);
+		}
+		SDL_SetRenderTarget(theRenderer, aOldTarget);
 	}
-	return aImage;
+	SDL_DestroyTexture(aTexture);
+	return aOk;
 }
 
+void ReanimatorCacheSetReadbackUsable(bool theUsable, const char* theReason)
+{
+	g_SDLCacheBroken = !theUsable;
+	if (theUsable)
+	{
+		CacheDiag::Log("[readback] usable: %s", theReason ? theReason : "(no reason)");
+	}
+	else
+	{
+		g_CacheReadbackFailureCount++;
+		CacheDiag::Log("[readback] UNAVAILABLE: %s -> 缓存图改为直接返回 TARGET 纹理, 压扁图改用纹理纵向压缩兜底",
+			theReason ? theReason : "(no reason)");
+	}
+}
+
+bool ReanimatorCacheIsReadbackUsable()
+{
+	return !g_SDLCacheBroken;
+}
+
+// 创建离屏 TARGET 纹理: 逻辑尺寸 theWidth x theHeight, 实际纹理 = 逻辑 x 内容倍率。
+// 内容倍率 = 显示器倍率(上限受 GPU 最大纹理尺寸和 4x 超采样限制); 创建失败逐级减半重试,
+// 这样高 DPI/大纹理机器也不会一次失败就永久禁用缓存。theOutScale 返回实际倍率。
+MemoryImage* ReanimatorCache::MakeBlankSDL3Image(int theWidth, int theHeight, float* theOutScale)
+{
+	if (theWidth < 1) theWidth = 1;
+	if (theHeight < 1) theHeight = 1;
+	if (theOutScale != nullptr) *theOutScale = 0.0f;
+
+	float aTryScale = ReanimatorCacheGetDisplayScale();
+	if (aTryScale < 1.0f) aTryScale = 1.0f;
+	int aMaxDim = theWidth > theHeight ? theWidth : theHeight;
+	int aMaxTextureSize = GetRendererMaxTextureSize();
+	if (aMaxTextureSize > 0)
+	{
+		float aByLimit = (float)aMaxTextureSize / (float)aMaxDim;
+		if (aTryScale > aByLimit) aTryScale = aByLimit;
+	}
+	if (aTryScale > 4.0f) aTryScale = 4.0f;
+	if (aTryScale < 0.5f) aTryScale = 0.5f;
+	if (aTryScale < ReanimatorCacheGetDisplayScale() - 0.001f)
+	{
+		CacheDiag::Log("[tex] 倍率受限: 逻辑=%dx%d 显示器倍率=%.3f -> 实际倍率=%.3f (max_tex=%d)",
+			theWidth, theHeight, ReanimatorCacheGetDisplayScale(), aTryScale, aMaxTextureSize);
+	}
+
+	bool aForceFail = CacheDiagEnvFlag("PVZ_FORCE_TEX_FAIL");
+	for (int aAttempt = 0; aAttempt < 5; aAttempt++)
+	{
+		int aTexW = (int)(theWidth * aTryScale + 0.5f);
+		int aTexH = (int)(theHeight * aTryScale + 0.5f);
+		if (aTexW < 1) aTexW = 1;
+		if (aTexH < 1) aTexH = 1;
+		SDL3Image* aImage = new SDL3Image(LawnApp::mSDLRenderer);
+		aImage->mWidth = aTexW;
+		aImage->mHeight = aTexH;
+		aImage->mCacheContentScale = aTryScale;
+		SDL_Texture* aTexture = nullptr;
+		if (!aForceFail)
+			aTexture = SDL_CreateTexture(LawnApp::mSDLRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, aTexW, aTexH);
+		if (aTexture != nullptr)
+		{
+			SDL_SetTextureBlendMode(aTexture, SDL_BLENDMODE_BLEND);
+			aImage->mD3DData = aTexture;
+			if (aAttempt > 0)
+				CacheDiag::Log("[tex] created at reduced scale logical=%dx%d tex=%dx%d scale=%.3f (display=%.3f, max_tex=%d)",
+					theWidth, theHeight, aTexW, aTexH, aTryScale, ReanimatorCacheGetDisplayScale(), aMaxTextureSize);
+			if (theOutScale != nullptr) *theOutScale = aTryScale;
+			return aImage;
+		}
+		CacheDiag::Log("[tex] CreateTexture FAILED logical=%dx%d tex=%dx%d scale=%.3f max_tex=%d%s err=%s",
+			theWidth, theHeight, aTexW, aTexH, aTryScale, aMaxTextureSize,
+			aForceFail ? " (PVZ_FORCE_TEX_FAIL)" : "", SDL_GetError());
+		delete aImage;
+		g_CacheTextureFailureCount++;
+		float aNextScale = aTryScale * 0.5f;
+		if (aNextScale < 0.5f) aNextScale = 0.5f;
+		if (aNextScale >= aTryScale - 0.0001f) break;
+		aTryScale = aNextScale;
+	}
+	g_CacheTexturesUnavailable = true;
+	CacheDiag::Log("[tex] 所有倍率创建 TARGET 纹理都失败, 该缓存图无法离屏渲染 (累计失败 %d 次)", g_CacheTextureFailureCount);
+	return nullptr;
+}
+
+// 把渲染好的 TARGET 纹理回读成 MemoryImage。回读失败时不再返回空白图, 而是把纹理原样
+// 返回(它是 SDL3Image 子类, 绘制方按 MemoryImage* 使用即可, 走 SDL3Image::GetTexture);
+// 同时置回读不可用, 后续不再逐个尝试回读。
 MemoryImage* ReanimatorCache::ConvertSDL3ImageToMemoryImage(MemoryImage* theImage)
 {
+	if (theImage == nullptr) return nullptr;
+	if (theImage->mD3DData == nullptr)
+	{
+		CacheDiag::Log("[readback] skip: image has no texture (tex creation failed earlier)");
+		return theImage;
+	}
+	if (g_SDLCacheBroken)
+	{
+		// 已确认回读不可用(启动探测失败/之前某次失败): 直接用 TARGET 纹理绘制, 不再逐个尝试
+		return theImage;
+	}
+	SDL_Texture* aOldRenderTarget = SDL_GetRenderTarget(LawnApp::mSDLRenderer);
+	SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)theImage->mD3DData);
+
+	SDL_Surface* aSurface = SDL_RenderReadPixels(LawnApp::mSDLRenderer, NULL);
+	SDL_Surface* aConverted = nullptr;
+	if (aSurface != nullptr && aSurface->pixels != nullptr && aSurface->format != SDL_PIXELFORMAT_ARGB8888)
+	{
+		// 不同后端可能回读成 ABGR/RGBA/XRGB 等格式, 统一转成 ARGB8888 再按行拷贝
+		aConverted = SDL_ConvertSurface(aSurface, SDL_PIXELFORMAT_ARGB8888);
+	}
+	SDL_Surface* aReadSurface = aConverted != nullptr ? aConverted : aSurface;
+
+	if (aReadSurface == nullptr || aReadSurface->pixels == nullptr || aReadSurface->pitch < theImage->mWidth * 4)
+	{
+		const char* aError = SDL_GetError();
+		SDL_SetRenderTarget(LawnApp::mSDLRenderer, aOldRenderTarget);
+		if (aSurface != nullptr) SDL_DestroySurface(aSurface);
+		if (aConverted != nullptr) SDL_DestroySurface(aConverted);
+		g_CacheReadbackFailureCount++;
+		if (!g_SDLCacheBroken)
+		{
+			g_SDLCacheBroken = true;
+			CacheDiag::Log("[readback] FAILED tex=%dx%d fmt=%s err=%s -> 改用 TARGET 纹理直接绘制(压扁图纹理压缩兜底)",
+				theImage->mWidth, theImage->mHeight,
+				(aSurface != nullptr && aSurface->format != 0) ? SDL_GetPixelFormatName(aSurface->format) : "?", aError);
+		}
+		else
+		{
+			CacheDiag::Log("[readback] FAILED (2+) tex=%dx%d err=%s", theImage->mWidth, theImage->mHeight, aError);
+		}
+		return theImage;   // 保留纹理, 交给调用方直接绘制
+	}
+
 	MemoryImage* aImage = new MemoryImage();
 	int aBitsCount = theImage->mWidth * theImage->mHeight;
 	aImage->mWidth = theImage->mWidth;
@@ -262,31 +601,17 @@ MemoryImage* ReanimatorCache::ConvertSDL3ImageToMemoryImage(MemoryImage* theImag
 	aImage->mHasAlpha = true;
 	memset(aImage->mBits, 0, aBitsCount * sizeof(ulong));
 	aImage->mBits[aBitsCount] = Sexy::MEMORYCHECK_ID;
-
-	SDL_Texture* oldRenderTarget = SDL_GetRenderTarget(LawnApp::mSDLRenderer);
-	SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)theImage->mD3DData);
-
-	SDL_Surface* surface = SDL_RenderReadPixels(LawnApp::mSDLRenderer, NULL);
-	if (surface == nullptr || surface->pixels == nullptr || surface->pitch < theImage->mWidth * 4)
-	{
-		// 该机器渲染后端不支持纹理回读: 切换软件缓存, 本次返回空白图而不是崩溃
-		if (surface != nullptr)
-			SDL_DestroySurface(surface);
-		SDL_SetRenderTarget(LawnApp::mSDLRenderer, oldRenderTarget);
-		g_SDLCacheBroken = true;
-		delete theImage;
-		return aImage;
-	}
-	uint8_t* srcBytes = static_cast<uint8_t*>(surface->pixels);
-
+	uint8_t* aSrcBytes = static_cast<uint8_t*>(aReadSurface->pixels);
 	for (int y = 0; y < theImage->mHeight; ++y)
 	{
-		memcpy(aImage->mBits + y * theImage->mWidth, srcBytes + y * surface->pitch, theImage->mWidth * 4);
+		memcpy(aImage->mBits + y * theImage->mWidth, aSrcBytes + y * aReadSurface->pitch, theImage->mWidth * 4);
 	}
 
-	SDL_SetRenderTarget(LawnApp::mSDLRenderer, oldRenderTarget);
-	SDL_DestroySurface(surface);
+	SDL_SetRenderTarget(LawnApp::mSDLRenderer, aOldRenderTarget);
+	SDL_DestroySurface(aSurface);
+	if (aConverted != nullptr) SDL_DestroySurface(aConverted);
 
+	g_CacheReadbackOkCount++;
 	delete theImage; // gonna dispose the SDL3Image
 	return aImage;
 }
@@ -323,14 +648,18 @@ void ReanimatorCache::GetPlantImageSize(SeedType theSeedType, int& theOffsetX, i
 MemoryImage* ReanimatorCache::MakeCachedMowerFrame(LawnMowerType theMowerType)
 {
 	MemoryImage* aImage;
-
-	float scale = GetDisplayScale();
+	// 纹理尺寸 = 逻辑尺寸 x 实际倍率(见 MakeBlankSDL3Image); 内容也按这个倍率渲染,
+	// 绘制时 DrawCachedMower 再按 显示器倍率/实际倍率 补偿缩放, 视觉不变。
+	float scale = 0.0f;
+	aImage = MakeBlankSDL3Image(90, 100, &scale);
+	mLastCacheScale = scale;
+	if (aImage == nullptr)
+		return nullptr;
 
 	switch (theMowerType)
 	{
 	case LawnMowerType::LAWNMOWER_LAWN:
 	{
-		aImage = MakeBlankSDL3Image(90 * scale, 100 * scale);
 		SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aImage->mD3DData);
 		SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 		SDL_RenderClear(LawnApp::mSDLRenderer);
@@ -343,7 +672,6 @@ MemoryImage* ReanimatorCache::MakeCachedMowerFrame(LawnMowerType theMowerType)
 	}
 	case LawnMowerType::LAWNMOWER_POOL:
 	{
-		aImage = MakeBlankSDL3Image(90 * scale, 100 * scale);
 		SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aImage->mD3DData);
 		SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 		SDL_RenderClear(LawnApp::mSDLRenderer);
@@ -356,7 +684,6 @@ MemoryImage* ReanimatorCache::MakeCachedMowerFrame(LawnMowerType theMowerType)
 	}
 	case LawnMowerType::LAWNMOWER_ROOF:
 	{
-		aImage = MakeBlankSDL3Image(90 * scale, 100 * scale);
 		SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aImage->mD3DData);
 		SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 		SDL_RenderClear(LawnApp::mSDLRenderer);
@@ -369,7 +696,6 @@ MemoryImage* ReanimatorCache::MakeCachedMowerFrame(LawnMowerType theMowerType)
 	}
 	case LawnMowerType::LAWNMOWER_SUPER_MOWER:
 	{
-		aImage = MakeBlankSDL3Image(90 * scale, 100 * scale);
 		SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aImage->mD3DData);
 		SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 		SDL_RenderClear(LawnApp::mSDLRenderer);
@@ -386,9 +712,6 @@ MemoryImage* ReanimatorCache::MakeCachedMowerFrame(LawnMowerType theMowerType)
 	}
 
 	SDL_SetRenderTarget(LawnApp::mSDLRenderer, nullptr);
-
-	if (g_SDLCacheBroken)
-		return aImage;
 	return ConvertSDL3ImageToMemoryImage(aImage);
 }
 
@@ -398,15 +721,16 @@ MemoryImage* ReanimatorCache::MakeCachedPlantFrame(SeedType theSeedType, DrawVar
 	int aOffsetX, aOffsetY, aWidth, aHeight;
 	GetPlantImageSize(theSeedType, aOffsetX, aOffsetY, aWidth, aHeight);
 
-	float scale = GetDisplayScale();
+	float scale = 0.0f;
+	MemoryImage* aMemoryImage = MakeBlankSDL3Image(aWidth, aHeight, &scale);
+	mLastCacheScale = scale;
+	if (aMemoryImage == nullptr)
+		return nullptr;
+
 	aOffsetX *= scale;
 	aOffsetY *= scale;
-	aWidth *= scale;
-	aHeight *= scale;
 
-	MemoryImage* aMemoryImage = MakeBlankSDL3Image(aWidth, aHeight);
-
-	if (!g_SDLCacheBroken)
+	if (aMemoryImage->mD3DData != nullptr)
 	{
 		SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aMemoryImage->mD3DData);
 		SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
@@ -467,9 +791,6 @@ MemoryImage* ReanimatorCache::MakeCachedPlantFrame(SeedType theSeedType, DrawVar
 	}
 
 	SDL_SetRenderTarget(LawnApp::mSDLRenderer, nullptr);
-
-	if (g_SDLCacheBroken)
-		return aMemoryImage;
 	return ConvertSDL3ImageToMemoryImage(aMemoryImage);
 }
 
@@ -483,11 +804,12 @@ MemoryImage* ReanimatorCache::MakeCachedZombieFrame(ZombieType theZombieType)
 	if (theZombieType == ZombieType::ZOMBIE_CACHED_POLEVAULTER_WITH_POLE)	maxWidth = 250;
 	if (theZombieType == ZombieType::ZOMBIE_BUNGEE) maxHeight = 810;
 
-	float scale = GetDisplayScale();
-	maxWidth *= scale;
-	maxHeight *= scale;
+	float scale = 0.0f;
+	MemoryImage* aMemoryImage = MakeBlankSDL3Image(maxWidth, maxHeight, &scale);
+	mLastCacheScale = scale;
+	if (aMemoryImage == nullptr)
+		return nullptr;
 
-	MemoryImage* aMemoryImage = MakeBlankSDL3Image(maxWidth, maxHeight);
 	SDL_SetRenderTarget(LawnApp::mSDLRenderer, (SDL_Texture*)aMemoryImage->mD3DData);
 	Graphics aMemoryGraphics(aMemoryImage);
 	aMemoryGraphics.SetLinearBlend(true);
@@ -651,10 +973,14 @@ MemoryImage* ReanimatorCache::MakeCachedZombieFrame(ZombieType theZombieType)
 	}
 	else if (theZombieType == ZombieType::ZOMBIE_BUNGEE)
 	{
-		// 卡图只画本体(顶部区域), 绳索省略; 用 DrawReanimatorFrame 正确初始化动画层
-		aMemoryGraphics.mScaleX *= scale;
-		aMemoryGraphics.mScaleY *= scale;
-		DrawReanimatorFrame(&aMemoryGraphics, 55.0f * scale, 0.0f * scale, aZombieDef.mReanimationType, "anim_idle", DrawVariation::VARIATION_NORMAL, DrawFilterVariation::FILTERVARIATION_NONE, DrawBitVariation::BITVARIATION_NONE);
+		// 卡图只画本体(绳索省略)。本体必须画在 810 高框的“靠下区域”: 上游的布局是
+		// 把 210 高的本体子图贴在 (810-210)*scale 处、内部再偏移 (40*scale, 40*scale),
+		// 即本体内容的图像坐标 = 640*scale + scale*local。卡槽的 y-=180、幽灵预览的
+		// aOffsetY-=600、图鉴的 mTransY-=300 都是按这个布局调的, 不要改成“顶部区域”。
+		Reanimation aReanim;
+		aReanim.ReanimationInitializeType(aPosX, 640.0f * scale, aZombieDef.mReanimationType);
+		aReanim.OverrideScale(scale, scale);
+		aReanim.Draw(&aMemoryGraphics);
 	}
 #ifdef _HAS_NEW_DANCERS
 	else if (theZombieType == ZombieType::ZOMBIE_DANCER)
@@ -768,17 +1094,28 @@ MemoryImage* ReanimatorCache::MakeCachedZombieFrame(ZombieType theZombieType)
 
 	SDL_SetRenderTarget(LawnApp::mSDLRenderer, nullptr);
 
-	if (g_SDLCacheBroken)
-		return aMemoryImage;
-	return ConvertSDL3ImageToMemoryImage(aMemoryImage);
+	int aCacheTexW = aMemoryImage->mWidth;
+	int aCacheTexH = aMemoryImage->mHeight;
+	MemoryImage* aConvertedZombie = ConvertSDL3ImageToMemoryImage(aMemoryImage);
+	// 蹦极卡图尺寸最容易在高 DPI 机器上出问题, 单独记录一条便于远程诊断
+	if (theZombieType == ZombieType::ZOMBIE_BUNGEE)
+	{
+		CacheDiag::Log("[img] zombie=bungee(20) logical=%dx%d tex=%dx%d scale=%.3f readback=%s",
+			maxWidth, maxHeight, aCacheTexW, aCacheTexH, scale,
+			(aConvertedZombie != nullptr && aConvertedZombie->mBits != nullptr) ? "bits" : "texture-fallback");
+	}
+	return aConvertedZombie;
 }
 
 MemoryImage* ReanimatorCache::GetZombieImage(ZombieType theZombieType)
 {
 	if (theZombieType < 0 || theZombieType >= ZombieType::NUM_CACHED_ZOMBIE_TYPES)
 		return nullptr;
-	if (mZombieImages[theZombieType] == nullptr)
+	if (mZombieImages[theZombieType] == nullptr && mZombieImageScales[theZombieType] >= 0.0f)
+	{
 		mZombieImages[theZombieType] = MakeCachedZombieFrame(theZombieType);
+		mZombieImageScales[theZombieType] = mZombieImages[theZombieType] != nullptr ? mLastCacheScale : -1.0f;
+	}
 	return mZombieImages[theZombieType];
 }
 
@@ -814,15 +1151,19 @@ static bool GetImageContentBounds(MemoryImage* theImage, int& theLeft, int& theT
 // (矩阵只加画布半宽平移, 不乘显示器缩放), 再在像素空间以脚底为轴纵向压到 1/4。
 // 返回的图可直接用僵尸原生的 g 变换在 (-256,-256) 处绘制——与活着时的渲染逐点重合,
 // 即图案底部与活着时僵尸的底部对齐, 水平位置也完全一致。
+// 回读不可用时返回“未压扁的静态快照纹理”(SDL3Image), 由 Zombie::Draw 用纵向压缩的
+// 绘制矩形画出压扁效果(静态快照, 不是缩放活体动画), 保证异常机器上也能看到压扁图案。
 MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 {
 	const int CANVAS = 512;
 	const int HALF = CANVAS / 2;
 
-	MemoryImage* aMemoryImage = MakeBlankSDL3Image(CANVAS, CANVAS);
-	if (g_SDLCacheBroken)
+	float scale = 0.0f;
+	MemoryImage* aMemoryImage = MakeBlankSDL3Image(CANVAS, CANVAS, &scale);
+	mLastCacheScale = scale;
+	if (aMemoryImage == nullptr)
 	{
-		delete aMemoryImage;
+		CacheDiag::Log("[squish] 512x512 TARGET 纹理创建失败, 无法生成压扁图");
 		return nullptr;
 	}
 
@@ -830,6 +1171,9 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 	SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, SDL_ALPHA_TRANSPARENT);
 	SDL_RenderClear(LawnApp::mSDLRenderer);
 
+	// 僵尸局部坐标里脚底中心是 (30,120) (见 Zombie::UpdateReanim 的缩放补偿公式),
+	// 所以快照里脚底 y = m12 + 120*m11。回读兜底时以这一行为轴做纵向压缩。
+	int aFeetY = HALF + 120;
 	Reanimation* aBodyReanim = mApp->ReanimationTryToGet(theZombie->mBodyReanimID);
 	if (aBodyReanim != nullptr)
 	{
@@ -841,6 +1185,7 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 		aBodyReanim->mOverlayMatrix.m02 = aOldOverlay.m02 + HALF;
 		aBodyReanim->mOverlayMatrix.m12 = aOldOverlay.m12 + HALF;
 		aBodyReanim->Update();
+		aFeetY = (int)(aBodyReanim->mOverlayMatrix.m12 + 120.0f * aBodyReanim->mOverlayMatrix.m11 + 0.5f);
 
 		// 依次绘制各渲染组: 本体/头盔/头盔遮挡/护盾/护盾遮挡(与 Zombie::DrawReanim 一致,
 		// 但不用其中的裁剪与颜色逻辑, 避免离屏渲染时整图被裁掉)
@@ -866,8 +1211,22 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 
 	SDL_SetRenderTarget(LawnApp::mSDLRenderer, nullptr);
 	MemoryImage* aFull = ConvertSDL3ImageToMemoryImage(aMemoryImage);
-	if (aFull == nullptr || aFull->mBits == nullptr)
+	if (aFull == nullptr)
+		return nullptr;
+
+	if (aFull->mBits == nullptr)
+	{
+		// 回读不可用: 保留 TARGET 纹理, 标记为“绘制时纵向压缩”的静态快照
+		SDL3Image* aTexture = dynamic_cast<SDL3Image*>(aFull);
+		if (aTexture != nullptr)
+		{
+			aTexture->mCacheSquishDrawFallback = true;
+			aTexture->mCacheSquishFeetY = aFeetY;
+			CacheDiag::Log("[squish] 回读不可用 -> 返回静态快照纹理 tex=%dx%d scale=%.3f feet=%d, 绘制时纵向压缩到 1/4",
+				aTexture->mWidth, aTexture->mHeight, scale, aFeetY);
+		}
 		return aFull;
+	}
 
 	// 纹理按显示器缩放放大过, 裁回 512x512 逻辑区域(左上角)
 	MemoryImage* aLogical = aFull;
@@ -886,7 +1245,12 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 	// 以内容包围盒底边(脚底)为轴, 像素空间纵向压到 1/4 (上方内容平均采样压向脚底)
 	int aL, aT, aR, aB;
 	if (!GetImageContentBounds(aLogical, aL, aT, aR, aB))
+	{
+		CacheDiag::Log("[squish] 快照没有内容(scale=%.3f tex=%dx%d)", scale, aLogical->mWidth, aLogical->mHeight);
 		return aLogical;
+	}
+	CacheDiag::Log("[squish] ok tex=%dx%d scale=%.3f content=(%d,%d,%d,%d) feet_expected=%d",
+		aLogical->mWidth, aLogical->mHeight, scale, aL, aT, aR, aB, aFeetY);
 
 	MemoryImage* aSquashed = new MemoryImage();
 	aSquashed->Create(CANVAS, CANVAS);
@@ -922,19 +1286,33 @@ MemoryImage* ReanimatorCache::MakeSquishedZombieFrame(Zombie* theZombie)
 void ReanimatorCache::ReanimatorCacheInitialize()
 {
 	mApp = (LawnApp*)gSexyAppBase;
+	mLastCacheScale = 0.0f;
 	for (int i = 0; i < SeedType::NUM_SEED_TYPES; i++)
+	{
 		mPlantImages[i] = nullptr;
+		mPlantImageScales[i] = 0.0f;
+	}
 	for (int i = 0; i < LawnMowerType::NUM_MOWER_TYPES; i++)
+	{
 		mLawnMowers[i] = nullptr;
-	for (int i = 0; i < ZombieType::NUM_ZOMBIE_TYPES; i++)
+		mLawnMowerScales[i] = 0.0f;
+	}
+	for (int i = 0; i < ZombieType::NUM_CACHED_ZOMBIE_TYPES; i++)
+	{
 		mZombieImages[i] = nullptr;
+		mZombieImageScales[i] = 0.0f;
+	}
 }
 
 //0x46FED0
 void ReanimatorCache::ReanimatorCacheDispose()
 {
 	for (int i = 0; i < SeedType::NUM_SEED_TYPES; i++)
+	{
 		delete mPlantImages[i];
+		mPlantImages[i] = nullptr;
+		mPlantImageScales[i] = 0.0f;
+	}
 	while (mImageVariationList.mSize != 0)
 	{
 		ReanimCacheImageVariation aImageVariation = mImageVariationList.RemoveHead();
@@ -942,11 +1320,37 @@ void ReanimatorCache::ReanimatorCacheDispose()
 			delete aImageVariation.mImage;
 	}
 	for (int i = 0; i < LawnMowerType::NUM_MOWER_TYPES; i++)
+	{
 		delete mLawnMowers[i];
-	for (int i = 0; i < ZombieType::NUM_ZOMBIE_TYPES; i++)
+		mLawnMowers[i] = nullptr;
+		mLawnMowerScales[i] = 0.0f;
+	}
+	for (int i = 0; i < ZombieType::NUM_CACHED_ZOMBIE_TYPES; i++)
+	{
 		delete mZombieImages[i];
+		mZombieImages[i] = nullptr;
+		mZombieImageScales[i] = 0.0f;
+	}
 }
 
+// 缓存图是“内容倍率 x 逻辑尺寸”的纹理/位图, 而绘制方的坐标按当前显示器倍率缩放过;
+// 两者不一致(高 DPI 机器上纹理过大被迫降倍率时)时, 只补偿绘制缩放, 不补偿位置偏移,
+// 这样内容在屏幕上的位置和大小都与正常机器逐像素一致。
+static void GetCacheDrawScale(Graphics* g, float theCachedScale, float& theScaleX, float& theScaleY)
+{
+	theScaleX = g->mScaleX;
+	theScaleY = g->mScaleY;
+	if (theCachedScale > 0.0f)
+	{
+		float aDisplayScale = ReanimatorCacheGetDisplayScale();
+		if (fabsf(theCachedScale - aDisplayScale) > 0.001f)
+		{
+			float aMul = aDisplayScale / theCachedScale;
+			theScaleX *= aMul;
+			theScaleY *= aMul;
+		}
+	}
+}
 
 //0x46FFB0
 void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY, SeedType theSeedType, DrawVariation theDrawVariation, DrawFilterVariation theFilterVariation, unsigned int theDrawBitVariation)
@@ -954,6 +1358,7 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 	TOD_ASSERT(theSeedType >= 0 && theSeedType < SeedType::NUM_SEED_TYPES);
 
 	MemoryImage* aImage = nullptr;
+	float aCachedScale = 0.0f;
 	if (theDrawVariation != DrawVariation::VARIATION_NORMAL)
 	{
 		for (TodListNode<ReanimCacheImageVariation>* aNode = mImageVariationList.mHead; aNode != nullptr; aNode = aNode->mNext)
@@ -963,6 +1368,7 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 				aImageVariation.mDrawBitVariation == theDrawBitVariation)
 			{
 				aImage = aImageVariation.mImage;
+				aCachedScale = aImageVariation.mScale;
 				break;
 			}
 		}
@@ -970,12 +1376,14 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 		if (aImage == nullptr)
 		{
 			aImage = MakeCachedPlantFrame(theSeedType, theDrawVariation, theFilterVariation, theDrawBitVariation);
+			aCachedScale = aImage != nullptr ? mLastCacheScale : -1.0f;
 			ReanimCacheImageVariation aNewImageVariation;
 			aNewImageVariation.mSeedType = theSeedType;
 			aNewImageVariation.mDrawVariation = theDrawVariation;
 			aNewImageVariation.mFilterVariation = theFilterVariation;
 			aNewImageVariation.mDrawBitVariation = theDrawBitVariation;
 			aNewImageVariation.mImage = aImage;
+			aNewImageVariation.mScale = aCachedScale;
 			mImageVariationList.AddHead(aNewImageVariation);
 		}
 	}
@@ -988,6 +1396,7 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 				aImageVariation.mDrawBitVariation == theDrawBitVariation)
 			{
 				aImage = aImageVariation.mImage;
+				aCachedScale = aImageVariation.mScale;
 				break;
 			}
 		}
@@ -995,12 +1404,14 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 		if (aImage == nullptr)
 		{
 			aImage = MakeCachedPlantFrame(theSeedType, DrawVariation::VARIATION_NORMAL, theFilterVariation, theDrawBitVariation);
+			aCachedScale = aImage != nullptr ? mLastCacheScale : -1.0f;
 			ReanimCacheImageVariation aNewImageVariation;
 			aNewImageVariation.mSeedType = theSeedType;
 			aNewImageVariation.mDrawVariation = DrawVariation::VARIATION_NORMAL;
 			aNewImageVariation.mFilterVariation = theFilterVariation;
 			aNewImageVariation.mDrawBitVariation = theDrawBitVariation;
 			aNewImageVariation.mImage = aImage;
+			aNewImageVariation.mScale = aCachedScale;
 			mImageVariationList.AddHead(aNewImageVariation);
 		}
 	}
@@ -1013,6 +1424,7 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 				aImageVariation.mFilterVariation == DrawFilterVariation::FILTERVARIATION_NONE && aImageVariation.mDrawBitVariation == theDrawBitVariation)
 			{
 				aImage = aImageVariation.mImage;
+				aCachedScale = aImageVariation.mScale;
 				break;
 			}
 		}
@@ -1020,76 +1432,77 @@ void ReanimatorCache::DrawCachedPlant(Graphics* g, float thePosX, float thePosY,
 		if (aImage == nullptr)
 		{
 			aImage = MakeCachedPlantFrame(theSeedType, DrawVariation::VARIATION_NORMAL, theFilterVariation, theDrawBitVariation);
+			aCachedScale = aImage != nullptr ? mLastCacheScale : -1.0f;
 			ReanimCacheImageVariation aNewImageVariation;
 			aNewImageVariation.mSeedType = theSeedType;
 			aNewImageVariation.mDrawVariation = DrawVariation::VARIATION_NORMAL;
 			aNewImageVariation.mFilterVariation = DrawFilterVariation::FILTERVARIATION_NONE;
 			aNewImageVariation.mDrawBitVariation = theDrawBitVariation;
 			aNewImageVariation.mImage = aImage;
+			aNewImageVariation.mScale = aCachedScale;
 			mImageVariationList.AddHead(aNewImageVariation);
 		}
 	}
 	else
 	{
 		aImage = mPlantImages[(int)theSeedType];
-		if (aImage == nullptr)
+		aCachedScale = mPlantImageScales[(int)theSeedType];
+		if (aImage == nullptr && aCachedScale >= 0.0f)
 		{
 			aImage = MakeCachedPlantFrame(theSeedType, DrawVariation::VARIATION_NORMAL, DrawFilterVariation::FILTERVARIATION_NONE);
+			aCachedScale = aImage != nullptr ? mLastCacheScale : -1.0f;
 			mPlantImages[(int)theSeedType] = aImage;
+			mPlantImageScales[(int)theSeedType] = aCachedScale;
 		}
 	}
+
+	if (aImage == nullptr)
+		return;
 
 	int aOffsetX, aOffsetY, aWidth, aHeight;
 	GetPlantImageSize(theSeedType, aOffsetX, aOffsetY, aWidth, aHeight);
 
-	/*if (isIZombieLevel)
-	{
-		Image* aFilteredImage = FilterEffectGetImage(aImage, FilterEffect::FILTER_EFFECT_WHITE);
-
-		Graphics gFilter(*g);
-		gFilter.SetColorizeImages(true);
-		gFilter.mTransX = g->mTransX + 4;
-		gFilter.mTransY = g->mTransY + 4;
-		gFilter.SetColor(Color(122, 86, 58));
-		TodDrawImageScaledF(&gFilter, aFilteredImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), g->mScaleX, g->mScaleY);
-
-		gFilter.mTransX = g->mTransX + 2;
-		gFilter.mTransY = g->mTransY + 2;
-		gFilter.SetColor(Color(171, 135, 107));
-		TodDrawImageScaledF(&gFilter, aFilteredImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), g->mScaleX, g->mScaleY);
-
-		gFilter.mTransX = g->mTransX - 2;
-		gFilter.mTransY = g->mTransY - 2;
-		gFilter.SetColor(Color(171, 135, 107));
-		TodDrawImageScaledF(&gFilter, aFilteredImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), g->mScaleX, g->mScaleY);
-
-		gFilter.mTransX = g->mTransX;
-		gFilter.mTransY = g->mTransY;
-		gFilter.SetColor(Color(255, 201, 160));
-		TodDrawImageScaledF(&gFilter, aImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), g->mScaleX, g->mScaleY);
-	}
-	else*/
-	{
-		TodDrawImageScaledF(g, aImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), g->mScaleX, g->mScaleY);
-	}
+	float aDrawScaleX, aDrawScaleY;
+	GetCacheDrawScale(g, aCachedScale, aDrawScaleX, aDrawScaleY);
+	// 位置偏移仍然用原 g 缩放(见 GetCacheDrawScale 注释: 只补偿绘制缩放)
+	TodDrawImageScaledF(g, aImage, thePosX + (aOffsetX * g->mScaleX), thePosY + (aOffsetY * g->mScaleY), aDrawScaleX, aDrawScaleY);
 }
 
 //0x470110
 void ReanimatorCache::DrawCachedMower(Graphics* g, float thePosX, float thePosY, LawnMowerType theMowerType, DrawFilterVariation theFilterVariation)
 {
 	TOD_ASSERT(theMowerType >= 0 && theMowerType < LawnMowerType::NUM_MOWER_TYPES);
-	
+
 	if (mLawnMowers[(int)theMowerType] == nullptr)
+	{
+		if (mLawnMowerScales[(int)theMowerType] < 0.0f)
+			return;
 		mLawnMowers[(int)theMowerType] = MakeCachedMowerFrame(theMowerType);
-	TodDrawImageScaledF(g, mLawnMowers[(int)theMowerType], thePosX - 20.0f, thePosY, g->mScaleX, g->mScaleY);
+		mLawnMowerScales[(int)theMowerType] = mLawnMowers[(int)theMowerType] != nullptr ? mLastCacheScale : -1.0f;
+	}
+	if (mLawnMowers[(int)theMowerType] == nullptr)
+		return;
+	float aDrawScaleX, aDrawScaleY;
+	GetCacheDrawScale(g, mLawnMowerScales[(int)theMowerType], aDrawScaleX, aDrawScaleY);
+	TodDrawImageScaledF(g, mLawnMowers[(int)theMowerType], thePosX - 20.0f, thePosY, aDrawScaleX, aDrawScaleY);
 }
 
 //0x470170
 void ReanimatorCache::DrawCachedZombie(Graphics* g, float thePosX, float thePosY, ZombieType theZombieType, DrawFilterVariation theFilterVariation)
 {
 	TOD_ASSERT(theZombieType >= 0 && theZombieType < ZombieType::NUM_CACHED_ZOMBIE_TYPES);
-	
+
 	if (mZombieImages[(int)theZombieType] == nullptr)
+	{
+		if (mZombieImageScales[(int)theZombieType] < 0.0f)
+			return;
 		mZombieImages[(int)theZombieType] = MakeCachedZombieFrame(theZombieType);
-	TodDrawImageScaledF(g, mZombieImages[(int)theZombieType], thePosX, thePosY, g->mScaleX, g->mScaleY);
+		mZombieImageScales[(int)theZombieType] = mZombieImages[(int)theZombieType] != nullptr ? mLastCacheScale : -1.0f;
+	}
+	if (mZombieImages[(int)theZombieType] == nullptr)
+		return;
+	float aDrawScaleX, aDrawScaleY;
+	GetCacheDrawScale(g, mZombieImageScales[(int)theZombieType], aDrawScaleX, aDrawScaleY);
+	TodDrawImageScaledF(g, mZombieImages[(int)theZombieType], thePosX, thePosY, aDrawScaleX, aDrawScaleY);
 }
+

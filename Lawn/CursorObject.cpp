@@ -215,7 +215,12 @@ void CursorObject::Draw(Graphics* g)
             aOffsetX -= 55.0f;
             aOffsetY -= 70.0f;
             SeedType aLayoutType = SeedPacketGetLayoutSeedType(mType);
-            if (aLayoutType ==  SeedType::SEED_ZOMBONI)
+            if (aLayoutType == SeedType::SEED_ZOMBIE_BUNGEE)
+            {
+                // 蹦极缓存图的本体位于 810 高框靠下区域, 上移 600 让本体落在光标附近
+                aOffsetY -= 600;
+            }
+            else if (aLayoutType ==  SeedType::SEED_ZOMBONI)
             {
                 aOffsetX += 10;
                 aOffsetY -= 25;

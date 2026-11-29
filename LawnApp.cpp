@@ -733,15 +733,102 @@ void LawnApp::MakeWindow()
 		}
 	}
 #endif
+	CacheDiag::SessionBegin();
+	char aProbeDetail[512] = { 0 };
+	bool aProbeOk = false;
+#ifndef __ANDROID__
+	// 回读能力探测 + 后端自动回退: 部分显卡/驱动上当前后端的 TARGET 纹理回读会失败
+	// (或 SDL 落到不支持回读的 gpu 后端), 会让 ReanimatorCache 的卡图/压扁图退化。
+	// 启动时用一张 16x16 TARGET 纹理做 清屏->回读 探测, 失败则按回读兼容性顺序尝试
+	// 其它后端, 记录最终后端; 仍失败则走“TARGET 纹理直接绘制 + 压扁纹理压缩”兜底。
 	{
-		// 记录实际后端便于远程诊断
+		aProbeOk = ReanimatorCacheProbeReadback(mSDLRenderer, aProbeDetail, (int)sizeof(aProbeDetail));
 		const char* aRendererName = mSDLRenderer ? SDL_GetRendererName(mSDLRenderer) : "(null)";
+		CacheDiag::Log("[probe] renderer=%s ok=%d detail=%s", aRendererName ? aRendererName : "(null)", (int)aProbeOk, aProbeDetail);
+		bool aForceNoReadback = false;
+		{
+			const char* aEnv = getenv("PVZ_FORCE_NO_READBACK");
+			aForceNoReadback = aEnv != nullptr && aEnv[0] != '\0' && strcmp(aEnv, "0") != 0;
+		}
+		if (!aProbeOk && !aForceNoReadback)
+		{
+			static const char* aCandidates[] = { "direct3d11", "opengl", "d3d12", "software" };
+			const char* aCurrentName = mSDLRenderer ? SDL_GetRendererName(mSDLRenderer) : nullptr;
+			for (int i = 0; i < 4; i++)
+			{
+				if (aCurrentName != nullptr && strcmp(aCurrentName, aCandidates[i]) == 0)
+					continue;
+				SDL_Renderer* aCandidate = SDL_CreateRenderer(mSDLWindow, aCandidates[i]);
+				if (aCandidate == nullptr)
+				{
+					CacheDiag::Log("[probe] candidate %s create FAILED: %s", aCandidates[i], SDL_GetError());
+					continue;
+				}
+				char aCandidateDetail[512] = { 0 };
+				bool aCandidateOk = ReanimatorCacheProbeReadback(aCandidate, aCandidateDetail, (int)sizeof(aCandidateDetail));
+				CacheDiag::Log("[probe] candidate %s ok=%d detail=%s", aCandidates[i], (int)aCandidateOk, aCandidateDetail);
+				if (aCandidateOk)
+				{
+					SDL_DestroyRenderer(mSDLRenderer);
+					mSDLRenderer = aCandidate;
+					aProbeOk = true;
+					CacheDiag::Log("[probe] switched renderer to %s (TARGET readback works)", aCandidates[i]);
+					break;
+				}
+				SDL_DestroyRenderer(aCandidate);
+			}
+		}
+		if (aForceNoReadback)
+		{
+			CacheDiag::Log("[probe] PVZ_FORCE_NO_READBACK=1: 强制按“回读不可用”处理(测试兜底路径)");
+			aProbeOk = false;
+		}
+		ReanimatorCacheSetReadbackUsable(aProbeOk, aProbeOk ? "startup TARGET readback probe OK" : "startup TARGET readback probe failed or forced off");
+		ReanimatorCacheResetRendererInfo();
+	}
+#endif
+	{
+		// 记录实际后端/尺寸/回读探测结果便于远程诊断; 详细日志见同目录 cache_diag.txt
+		const char* aRendererName = mSDLRenderer ? SDL_GetRendererName(mSDLRenderer) : "(null)";
+		SDL_DisplayID aDisplay = SDL_GetPrimaryDisplay();
+		const SDL_DisplayMode* aMode = SDL_GetCurrentDisplayMode(aDisplay);
+		int aOutputW = 0, aOutputH = 0;
+		int aWindowW = 0, aWindowH = 0, aPixelW = 0, aPixelH = 0;
+		if (mSDLRenderer) SDL_GetRenderOutputSize(mSDLRenderer, &aOutputW, &aOutputH);
+		if (mSDLWindow)
+		{
+			SDL_GetWindowSize(mSDLWindow, &aWindowW, &aWindowH);
+			SDL_GetWindowSizeInPixels(mSDLWindow, &aPixelW, &aPixelH);
+		}
+		Sint64 aMaxTex = 0;
+		if (mSDLRenderer)
+			aMaxTex = SDL_GetNumberProperty(SDL_GetRendererProperties(mSDLRenderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 0);
+		float aCacheScale = (aMode && aMode->h > 0) ? (float)aMode->h / 600.0f : 1.0f;
+		float aContentScale = aDisplay ? SDL_GetDisplayContentScale(aDisplay) : 0.0f;
+		const char* aReadbackText = ReanimatorCacheIsReadbackUsable() ? "ok" : "unavailable";
+
 		FILE* rf = fopen("renderer.txt", "w");
 		if (rf)
 		{
 			fprintf(rf, "renderer=%s\n", aRendererName ? aRendererName : "(null)");
+			fprintf(rf, "sdl=%d.%d.%d\n", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
+			fprintf(rf, "display_mode=%dx%d content_scale=%.2f\n", aMode ? aMode->w : 0, aMode ? aMode->h : 0, aContentScale);
+			fprintf(rf, "window=%dx%d pixels=%dx%d output=%dx%d logical=%dx%d\n", aWindowW, aWindowH, aPixelW, aPixelH, aOutputW, aOutputH, mWidth, mHeight);
+			fprintf(rf, "max_texture_size=%d\n", (int)aMaxTex);
+			fprintf(rf, "cache_scale=%.3f\n", aCacheScale);
+			fprintf(rf, "readback=%s\n", aReadbackText);
+			fprintf(rf, "readback_probe=%s\n", aProbeDetail[0] != '\0' ? aProbeDetail : (aProbeOk ? "OK" : "FAILED"));
+			fprintf(rf, "cache_diag=cache_diag.txt (最近 3 次启动的详细诊断)\n");
 			fclose(rf);
 		}
+		CacheDiag::Log("[display] mode=%dx%d content_scale=%.2f cache_scale=%.3f dpi_scale_guess=%.3f",
+			aMode ? aMode->w : 0, aMode ? aMode->h : 0, aContentScale, aCacheScale, aCacheScale);
+		CacheDiag::Log("[window] size=%dx%d pixels=%dx%d render_output=%dx%d logical=%dx%d",
+			aWindowW, aWindowH, aPixelW, aPixelH, aOutputW, aOutputH, mWidth, mHeight);
+		CacheDiag::Log("[renderer] name=%s sdl=%d.%d.%d max_texture_size=%d",
+			aRendererName ? aRendererName : "(null)", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION, (int)aMaxTex);
+		CacheDiag::Log("[summary] renderer=%s display=%dx%d cache_scale=%.2f readback=%s (诊断文件 cache_diag.txt)",
+			aRendererName ? aRendererName : "(null)", aMode ? aMode->w : 0, aMode ? aMode->h : 0, aCacheScale, aReadbackText);
 	}
 	SDL_SetRenderVSync(mSDLRenderer, mEnableVsync);
 #ifdef __ANDROID__

@@ -338,8 +338,7 @@ void GridItem::DrawScaryPot(Graphics* g)
                 aOffsetY += 7.0f;
             }
 
-            SDL_DisplayID display = SDL_GetPrimaryDisplay();
-            float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+            float scale = ReanimatorCacheGetDisplayScale();
 
             g->mScaleX /= scale;
             g->mScaleY /= scale;
@@ -671,3 +670,4 @@ void GridItem::UpdateRake()
         }
     }
 }
+

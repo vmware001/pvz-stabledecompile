@@ -7616,7 +7616,22 @@ void Zombie::Draw(Graphics* g)
             g->SetColor(Color(255, 255, 255, anAlpha));
         }
         if (mSquishedImage != nullptr)
-            g->DrawImage(mSquishedImage, -256.0f, -256.0f);
+        {
+            SDL3Image* aSquishTexture = dynamic_cast<SDL3Image*>(mSquishedImage);
+            if (aSquishTexture != nullptr && aSquishTexture->mCacheSquishDrawFallback)
+            {
+                // 纹理回读不可用的兜底: 这张是“未压扁”的静态快照纹理, 绘制时以快照里的
+                // 脚底为轴纵向压缩到 1/4(只缩放这张静态纹理, 不是缩放活体动画)。
+                const int CANVAS = 512;
+                int aFeetY = aSquishTexture->mCacheSquishFeetY;
+                int aDestY = (int)(0.75f * (float)aFeetY - 256.0f + 0.5f);
+                g->DrawImage(mSquishedImage, Rect(-256, aDestY, CANVAS, CANVAS / 4), Rect(0, 0, CANVAS, CANVAS));
+            }
+            else
+            {
+                g->DrawImage(mSquishedImage, -256.0f, -256.0f);
+            }
+        }
         g->PopState();
         return;
     }

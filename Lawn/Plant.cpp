@@ -5300,8 +5300,7 @@ void Plant::DrawSeedType(Graphics* g, SeedType theSeedType, SeedType theImitater
             aZombieType = ZombieType::ZOMBIE_CACHED_POLEVAULTER_WITH_POLE;
         }
 
-        SDL_DisplayID display = SDL_GetPrimaryDisplay();
-        float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+        float scale = ReanimatorCacheGetDisplayScale();
 
         g->mScaleX /= scale;
         g->mScaleY /= scale;
@@ -5314,16 +5313,14 @@ void Plant::DrawSeedType(Graphics* g, SeedType theSeedType, SeedType theImitater
 
         if (aSeedType == SeedType::SEED_GIANT_WALLNUT)
         {
-            SDL_DisplayID display = SDL_GetPrimaryDisplay();
-            float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+            float scale = ReanimatorCacheGetDisplayScale();
             g->mScaleX *= 1.4f;
             g->mScaleY *= 1.4f;
             TodDrawImageScaledF(g, IMAGE_REANIM_WALLNUT_BODY, thePosX - 53.0f, thePosY - 56.0f, g->mScaleX, g->mScaleY);
         }
         else if (aPlantDef.mReanimationType != ReanimationType::REANIM_NONE)
         {
-            SDL_DisplayID display = SDL_GetPrimaryDisplay();
-            float scale = (float)SDL_GetCurrentDisplayMode(display)->h / 600.0f;
+            float scale = ReanimatorCacheGetDisplayScale();
             g->mScaleX /= scale;
             g->mScaleY /= scale;
 
