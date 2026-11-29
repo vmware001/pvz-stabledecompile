@@ -9,7 +9,11 @@
 //  * No Windows-only API is used here; the only dependency is SDL3 + ImGui,
 //    which are already initialised by LawnApp::MakeWindow() for the particle
 //    editor.  The Android port reuses this exact file.
-//  * Every string is ASCII because the default ImGui font has no CJK glyphs.
+//  * The panel UI is Simplified Chinese.  The text is embedded as UTF-8
+//    literals (the Windows project is compiled with /utf-8) and the CJK
+//    glyphs come from a *system* font (Noto Sans CJK SC on Android,
+//    Microsoft YaHei on Windows): no font has to be shipped with the APK
+//    or the installer.  See InitializeFonts() below.
 
 #include "ToolkitOverlay.h"
 
@@ -93,8 +97,66 @@ namespace
 		gPvzToolkitBridge.cmdHead++;
 	}
 
+	// ------------------------------------------------------------------
+	// Chinese display names (same wording as the external PC toolkit).
+	// Indexed by SeedType / ZombieType; unknown entries fall back to the
+	// English names from the game definitions so a future game version cannot
+	// break the panel.
+	// ------------------------------------------------------------------
+
+	const char* const sPlantNamesZh[] = {
+		"豌豆射手", "向日葵", "樱桃炸弹", "坚果", "土豆雷", "寒冰射手", "大嘴花", "双发射手",
+		"小喷菇", "阳光菇", "大喷菇", "墓碑吞噬者", "魅惑菇", "胆小菇", "寒冰菇", "毁灭菇",
+		"睡莲", "倭瓜", "三线射手", "缠绕海草", "火爆辣椒", "地刺", "火炬树桩", "高坚果",
+		"海蘑菇", "路灯花", "仙人掌", "三叶草", "裂荚射手", "杨桃", "南瓜头", "磁力菇",
+		"卷心菜投手", "花盆", "玉米投手", "咖啡豆", "大蒜", "叶子保护伞", "金盏花", "西瓜投手",
+		"机枪射手", "双子向日葵", "忧郁蘑菇", "香蒲", "冰瓜", "吸金磁", "地刺王", "玉米加农炮",
+	};
+
+	const char* const sZombieNamesZh[] = {
+		"普僵", "旗帜", "路障", "撑杆", "铁桶", "读报", "铁门", "橄榄", "舞王", "伴舞",
+		"鸭子", "潜水", "冰车", "雪橇", "海豚", "小丑", "气球", "矿工", "跳跳", "雪人",
+		"蹦极", "扶梯", "投篮", "白眼", "小鬼", "僵王", "豌豆", "坚果", "辣椒", "机枪",
+		"倭瓜", "高墙", "红眼",
+	};
+
+	// IZE "plant numbered card" list: seed N spawns zombie N, show the full name.
+	const char* const sIZZombieNamesZh[] = {
+		"普通僵尸", "旗帜僵尸", "路障僵尸", "撑杆僵尸", "铁桶僵尸",
+		"读报僵尸", "铁门僵尸", "橄榄球僵尸", "舞王僵尸", "伴舞僵尸",
+		"鸭子救生圈僵尸", "潜水僵尸", "冰车", "雪橇僵尸小队", "海豚骑士僵尸",
+		"小丑僵尸", "气球僵尸", "矿工僵尸", "跳跳僵尸", "雪人僵尸",
+		"蹦极僵尸", "扶梯僵尸", "投篮僵尸", "巨人僵尸", "小鬼僵尸",
+		"僵王博士", "豌豆射手僵尸", "坚果墙僵尸", "火爆辣椒僵尸", "机枪豌豆僵尸",
+		"窝瓜僵尸", "高坚果僵尸", "红眼巨人僵尸",
+	};
+
+	const char* PlantNameZh(int theSeed)
+	{
+		if (theSeed >= 0 && theSeed < (int)(sizeof(sPlantNamesZh) / sizeof(sPlantNamesZh[0])))
+			return sPlantNamesZh[theSeed];
+		return nullptr;
+	}
+
+	const char* ZombieNameZh(int theZombie)
+	{
+		if (theZombie >= 0 && theZombie < (int)(sizeof(sZombieNamesZh) / sizeof(sZombieNamesZh[0])))
+			return sZombieNamesZh[theZombie];
+		return nullptr;
+	}
+
+	const char* IZZombieNameZh(int theZombie)
+	{
+		if (theZombie >= 0 && theZombie < (int)(sizeof(sIZZombieNamesZh) / sizeof(sIZZombieNamesZh[0])))
+			return sIZZombieNamesZh[theZombie];
+		return nullptr;
+	}
+
 	const char* SeedName(int theSeed)
 	{
+		const char* aZh = PlantNameZh(theSeed);
+		if (aZh != nullptr)
+			return aZh;
 		if (theSeed >= 0 && theSeed < (int)SeedType::NUM_SEED_TYPES && gPlantDefs[theSeed].mPlantName != nullptr)
 			return gPlantDefs[theSeed].mPlantName;
 		return "?";
@@ -102,15 +164,21 @@ namespace
 
 	const char* ZombieName(int theZombie)
 	{
+		const char* aZh = ZombieNameZh(theZombie);
+		if (aZh != nullptr)
+			return aZh;
 		if (theZombie >= 0 && theZombie < (int)NUM_ZOMBIE_TYPES && gZombieDefs[theZombie].mZombieName != nullptr)
 			return gZombieDefs[theZombie].mZombieName;
 		return "?";
 	}
 
-	// In IZ levels a "plant numbered card" N spawns zombie N  ->  "Peashooter => Normal".
+	// In IZ levels a "plant numbered card" N spawns zombie N  ->  "豌豆射手 => 普通僵尸".
 	void FormatIZCard(int theSeed, char* theBuffer, size_t theSize)
 	{
-		snprintf(theBuffer, theSize, "%s => %s", SeedName(theSeed), ZombieName(theSeed));
+		const char* aZombie = IZZombieNameZh(theSeed);
+		if (aZombie == nullptr)
+			aZombie = ZombieName(theSeed);
+		snprintf(theBuffer, theSize, "%s => %s", SeedName(theSeed), aZombie);
 	}
 
 	void FormatSlotCard(int theSlot, char* theBuffer, size_t theSize)
@@ -120,15 +188,18 @@ namespace
 			aDisplay = gPvzToolkitBridge.packetDisplayType[theSlot];
 		if (aDisplay < 0)
 		{
-			snprintf(theBuffer, theSize, "(empty)");
+			snprintf(theBuffer, theSize, "（空）");
 			return;
 		}
 
 		int aType = gPvzToolkitBridge.packetType[theSlot] != nullptr ? *gPvzToolkitBridge.packetType[theSlot] : -1;
 		if (aType == (int)SeedType::SEED_IMITATER && aDisplay >= 48)
-			snprintf(theBuffer, theSize, "Imitater: %s", SeedName(aDisplay - 48));
+			snprintf(theBuffer, theSize, "模仿者: %s", SeedName(aDisplay - 48));
 		else if (IsIZE() && (aDisplay <= 32 || (aType >= (int)SeedType::SEED_ZOMBIE_NORMAL && aType < (int)SeedType::NUM_SEED_TYPES)))
-			snprintf(theBuffer, theSize, "%s", ZombieName(aDisplay));
+		{
+			const char* aZombie = IZZombieNameZh(aDisplay);
+			snprintf(theBuffer, theSize, "%s", aZombie != nullptr ? aZombie : ZombieName(aDisplay));
+		}
 		else
 			snprintf(theBuffer, theSize, "%s", SeedName(aDisplay));
 	}
@@ -153,6 +224,196 @@ namespace
 	int MaxPlantCostIndex()
 	{
 		return IsEndlessIZE() ? 32 : (int)SeedType::SEED_IMITATER - 1;
+	}
+
+	// ------------------------------------------------------------------
+	// CJK font
+	//
+	// The APK/installer must stay small, so no font file is bundled: the glyphs
+	// come from an operating-system font.
+	//
+	// Two caveats learned the hard way:
+	//  * The collections bundle several faces; the one we want is selected with
+	//    ImFontConfig::FontNo (Android TTC order: 0=JP 1=KR 2=SC 3=TC 4=HK).
+	//  * ImGui's bundled stb_truetype can rasterize "glyf" (TrueType) and static
+	//    "CFF " (Type 2) outlines, but NOT "CFF2" (variable) outlines.  Android
+	//    15 ships NotoSansCJK-Regular.ttc as CFF2, which makes
+	//    AddFontFromFileTTF() fail with "stbtt_InitFont(): failed to parse
+	//    FontData"; the very same image still has NotoSerifCJK-Regular.ttc in
+	//    the older static CFF format.  FontStbSupported() inspects the font
+	//    tables first, so unsupported faces are skipped instead of loading ~30
+	//    MB and failing (which would also trip an assert in Debug builds).
+	//
+	// When nothing usable is found the built-in ASCII font stays active (the
+	// Chinese labels then show up as '?') and the failure is written to the
+	// platform log (logcat on Android, debug output on Windows).
+	// ------------------------------------------------------------------
+
+	unsigned int ReadBigEndian16(const unsigned char* theData)
+	{
+		return ((unsigned int)theData[0] << 8) | (unsigned int)theData[1];
+	}
+
+	unsigned int ReadBigEndian32(const unsigned char* theData)
+	{
+		return ((unsigned int)theData[0] << 24) | ((unsigned int)theData[1] << 16) |
+			((unsigned int)theData[2] << 8) | (unsigned int)theData[3];
+	}
+
+	// Does this face contain outlines the bundled stb_truetype can rasterize?
+	bool FontStbSupported(const char* thePath, int theFontNo)
+	{
+		FILE* aFile = fopen(thePath, "rb");
+		if (aFile == nullptr)
+			return false;
+
+		unsigned char aHeader[12];
+		bool aOk = fread(aHeader, 1, sizeof(aHeader), aFile) == sizeof(aHeader);
+		long aSfntOffset = 0;
+		if (aOk && memcmp(aHeader, "ttcf", 4) == 0)
+		{
+			unsigned int aFaceCount = ReadBigEndian32(aHeader + 8);
+			if (theFontNo < 0 || (unsigned int)theFontNo >= aFaceCount || aFaceCount > 64)
+			{
+				aOk = false;
+			}
+			else if (fseek(aFile, 12 + 4 * theFontNo, SEEK_SET) != 0)
+			{
+				aOk = false;
+			}
+			else
+			{
+				unsigned char aOffset[4];
+				aOk = fread(aOffset, 1, sizeof(aOffset), aFile) == sizeof(aOffset);
+				if (aOk)
+					aSfntOffset = (long)ReadBigEndian32(aOffset);
+			}
+		}
+		else if (aOk && theFontNo != 0)
+		{
+			aOk = false;			// plain TTF/OTF: only face 0 exists
+		}
+
+		bool aHasGlyf = false;
+		bool aHasLoca = false;
+		bool aHasCFF = false;
+		if (aOk && fseek(aFile, aSfntOffset, SEEK_SET) == 0)
+		{
+			unsigned char aSfnt[12];
+			aOk = fread(aSfnt, 1, sizeof(aSfnt), aFile) == sizeof(aSfnt);
+			if (aOk)
+			{
+				const unsigned int aNumTables = ReadBigEndian16(aSfnt + 4);
+				for (unsigned int i = 0; i < aNumTables && aOk; i++)
+				{
+					unsigned char aRecord[16];
+					aOk = fread(aRecord, 1, sizeof(aRecord), aFile) == sizeof(aRecord);
+					if (!aOk)
+						break;
+					if (memcmp(aRecord, "glyf", 4) == 0)
+						aHasGlyf = true;
+					else if (memcmp(aRecord, "loca", 4) == 0)
+						aHasLoca = true;
+					else if (memcmp(aRecord, "CFF ", 4) == 0)
+						aHasCFF = true;
+				}
+			}
+		}
+
+		fclose(aFile);
+		return (aHasGlyf && aHasLoca) || aHasCFF;
+	}
+
+	bool IsFileReadable(const char* thePath)
+	{
+		FILE* aFile = fopen(thePath, "rb");
+		if (aFile == nullptr)
+			return false;
+		fclose(aFile);
+		return true;
+	}
+
+	struct FontCandidate
+	{
+		const char*	mPath;
+		int			mFontNo;
+	};
+
+	void InitializeFonts()
+	{
+		static bool sDone = false;
+		if (sDone)
+			return;
+		sDone = true;
+
+		ImGuiIO& aIO = ImGui::GetIO();
+
+		// Keep the built-in ASCII font around as a last-resort fallback.
+		aIO.Fonts->AddFontDefault();
+
+#ifdef __ANDROID__
+		const float aFontSize = 11.0f;		// logical px on the 800x600 game canvas
+		static const FontCandidate sCandidates[] = {
+			{ "/system/fonts/NotoSansCJK-Regular.ttc", 2 },		// 2 = Noto Sans CJK SC
+			{ "/system/fonts/NotoSerifCJK-Regular.ttc", 2 },	// 2 = Noto Serif CJK SC (static CFF, present on Android 15)
+			{ "/system/fonts/DroidSansFallbackFull.ttf", 0 },
+			{ "/system/fonts/DroidSansFallback.ttf", 0 },
+		};
+#else
+		const float aFontSize = 13.0f;		// matches the old default font size
+		static const FontCandidate sCandidates[] = {
+			{ "C:\\Windows\\Fonts\\msyh.ttc", 0 },		// 0 = Microsoft YaHei Regular
+			{ "C:\\Windows\\Fonts\\simhei.ttf", 0 },
+			{ "C:\\Windows\\Fonts\\simsun.ttc", 0 },
+		};
+#endif
+		const int aCandidateCount = (int)(sizeof(sCandidates) / sizeof(sCandidates[0]));
+
+		ImFont* aCJKFont = nullptr;
+		const char* aChosenPath = nullptr;
+		int aChosenFontNo = 0;
+		for (int i = 0; i < aCandidateCount; i++)
+		{
+			const FontCandidate& aCandidate = sCandidates[i];
+			if (!FontStbSupported(aCandidate.mPath, aCandidate.mFontNo))
+			{
+				if (IsFileReadable(aCandidate.mPath))
+				{
+					SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+						"[PvzToolkit] skipping system font %s (ttc index %d): outline format not supported by stb_truetype",
+						aCandidate.mPath, aCandidate.mFontNo);
+				}
+				continue;
+			}
+
+			ImFontConfig aConfig;
+			aConfig.FontNo = (ImU32)aCandidate.mFontNo;
+			aConfig.OversampleH = 2;
+			aConfig.OversampleV = 1;
+			aCJKFont = aIO.Fonts->AddFontFromFileTTF(aCandidate.mPath, aFontSize, &aConfig,
+				aIO.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+			if (aCJKFont != nullptr)
+			{
+				aChosenPath = aCandidate.mPath;
+				aChosenFontNo = aCandidate.mFontNo;
+				break;
+			}
+		}
+
+		if (aCJKFont != nullptr)
+		{
+			aIO.FontDefault = aCJKFont;
+			ImGui::GetStyle().FontSizeBase = aFontSize;
+			SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+				"[PvzToolkit] CJK font loaded: %s (ttc index %d, %.0f px)", aChosenPath, aChosenFontNo, aFontSize);
+		}
+		else
+		{
+			// Keep the built-in font; Chinese labels will be missing glyphs.
+			SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+				"[PvzToolkit] no usable CJK system font found -- falling back to the built-in ASCII font, "
+				"the Chinese labels will not render");
+		}
 	}
 
 	// ------------------------------------------------------------------
@@ -255,16 +516,17 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 #ifdef __ANDROID__
 		// Android draws the overlay in the game's *logical* 800x600 canvas
 		// (ImGui DisplaySize = 800x600), so all metrics below are logical
-		// pixels.  The default ImGui metrics are designed for a ~1080p desktop
-		// window and come out oversized here; keep the overlay compact.  A
-		// 13px font + 2x canvas scale is still comfortably tappable on the
-		// device (physical pixel = logical * 2.4 on MuMu's 2560x1440 screen).
+		// pixels; one logical pixel is 2.4 device pixels on MuMu's 2560x1440
+		// screen.  The CJK font is 11 px, and FramePadding.y is raised to 12
+		// so a button / checkbox row is 11 + 2*12 = 35 logical px = 84 device
+		// px tall: after shrinking the text the touch targets stay usable.
 		aStyle.WindowPadding = ImVec2(8.0f, 8.0f);
-		aStyle.FramePadding = ImVec2(8.0f, 6.0f);
-		aStyle.ItemSpacing = ImVec2(8.0f, 6.0f);
+		aStyle.FramePadding = ImVec2(8.0f, 12.0f);
+		aStyle.ItemSpacing = ImVec2(8.0f, 5.0f);
 		aStyle.ItemInnerSpacing = ImVec2(6.0f, 4.0f);
-		aStyle.ScrollbarSize = 20.0f;
-		aStyle.GrabMinSize = 18.0f;
+		aStyle.ScrollbarSize = 22.0f;
+		aStyle.GrabMinSize = 22.0f;
+
 		aStyle.WindowMinSize = ImVec2(80.0f, 40.0f);
 		aStyle.WindowTitleAlign = ImVec2(0.0f, 0.5f);
 #else
@@ -290,12 +552,12 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	{
 		ImGuiIO& aIO = ImGui::GetIO();
 #ifdef __ANDROID__
-		// Compact touch label (~90x30 logical px, i.e. ~1/8 of the old area);
-		// the button itself uses a reduced FramePadding so the text still fits.
-		const float aButtonW = ImGui::CalcTextSize("TOOLKIT").x + 40.0f;
-		const float aButtonH = ImGui::GetFontSize() + 15.0f;
+		// 11 px CJK text + 24 px of extra height = 35 logical px (~84 device
+		// px on MuMu), so the toggle stays easy to hit with a finger.
+		const float aButtonW = ImGui::CalcTextSize("修改器").x + 40.0f;
+		const float aButtonH = ImGui::GetFontSize() + 24.0f;
 #else
-		const float aButtonW = ImGui::CalcTextSize("TOOLKIT").x + 22.0f;
+		const float aButtonW = ImGui::CalcTextSize("修改器").x + 22.0f;
 		const float aButtonH = ImGui::GetFontSize() + 24.0f;
 #endif
 #ifdef __ANDROID__
@@ -327,7 +589,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			gButtonRect[0] = aPos.x; gButtonRect[1] = aPos.y;
 			gButtonRect[2] = aPos.x + aSize.x; gButtonRect[3] = aPos.y + aSize.y;
 		}
-		if (ImGui::Button(gVisible ? "CLOSE" : "TOOLKIT", ImVec2(-1.0f, -1.0f)))
+		if (ImGui::Button(gVisible ? "关闭" : "修改器", ImVec2(-1.0f, -1.0f)))
 			gVisible = !gVisible;
 		ImGui::End();
 #ifdef __ANDROID__
@@ -341,7 +603,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	{
 		if (gLawnApp == nullptr)
 		{
-			ImGui::TextDisabled("No application state.");
+			ImGui::TextDisabled("未获取到游戏状态。");
 			return;
 		}
 
@@ -349,11 +611,11 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		Board* aBoard = GetBoard();
 		if (aBoard == nullptr)
 		{
-			ImGui::Text("Mode: %d   Scene: menu   (no board)", aMode);
+			ImGui::Text("模式: %d   场景: 菜单（无棋盘）", aMode);
 			return;
 		}
 
-		ImGui::Text("Mode: %d   Level: %d   Scene: %d   Sun: %d   Coins: %d",
+		ImGui::Text("模式: %d   关卡: %d   场景: %d   阳光: %d   金币: %d",
 			aMode, aBoard->mLevel, (int)aBoard->mBackground,
 			gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : -1,
 			gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : -1);
@@ -384,7 +646,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			while (aBoard->IterateZombies(aZombie))
 				aZombies++;
 			int aSlots = gPvzToolkitBridge.slotCount;
-			ImGui::Text("Plants(core): %d  pads: %d  pots: %d  pumpkin: %d  slots: %d  zombies: %d",
+			ImGui::Text("植物(主体): %d  睡莲: %d  花盆: %d  南瓜头: %d  卡槽: %d  僵尸: %d",
 				aPlants, aPads, aPots, aPumpkins, aSlots, aZombies);
 		}
 #endif
@@ -392,42 +654,42 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 	void DrawCheatsTab()
 	{
-		ImGui::TextWrapped("Cheat flags are shared with the external PC toolkit (same bridge table).");
-		ImGui::SeparatorText("Plants");
-		CheatCheckbox("Plant invincible", TK_CHEAT_PLANT_INVINCIBLE, TK_CHEAT_PLANT_WEAK);
-		CheatCheckbox("Plant weak", TK_CHEAT_PLANT_WEAK, TK_CHEAT_PLANT_INVINCIBLE);
-		CheatCheckbox("Instant reload", TK_CHEAT_RELOAD_INSTANT);
-		CheatCheckbox("Butter only (kernel-pult)", TK_CHEAT_BUTTER_ONLY);
-		CheatCheckbox("Mushrooms awake", TK_CHEAT_MUSHROOM_AWAKE);
+		ImGui::TextWrapped("作弊开关与外部 PC 修改器共用同一套桥接表。");
+		ImGui::SeparatorText("植物");
+		CheatCheckbox("植物无敌", TK_CHEAT_PLANT_INVINCIBLE, TK_CHEAT_PLANT_WEAK);
+		CheatCheckbox("植物脆弱", TK_CHEAT_PLANT_WEAK, TK_CHEAT_PLANT_INVINCIBLE);
+		CheatCheckbox("立刻装填", TK_CHEAT_RELOAD_INSTANT);
+		CheatCheckbox("只投黄油（玉米投手）", TK_CHEAT_BUTTER_ONLY);
+		CheatCheckbox("蘑菇睡醒", TK_CHEAT_MUSHROOM_AWAKE);
 
-		ImGui::SeparatorText("Zombies");
-		CheatCheckbox("Zombie invincible", TK_CHEAT_ZOMBIE_INVINCIBLE, TK_CHEAT_ZOMBIE_WEAK);
-		CheatCheckbox("Zombie weak", TK_CHEAT_ZOMBIE_WEAK, TK_CHEAT_ZOMBIE_INVINCIBLE);
-		CheatCheckbox("Stop spawning", TK_CHEAT_STOP_SPAWNING);
-		CheatCheckbox("Freeze zombies", TK_CHEAT_STOP_ZOMBIES);
-		CheatCheckbox("No crater", TK_CHEAT_NO_CRATER);
-		CheatCheckbox("No ice trail", TK_CHEAT_NO_ICE_TRAIL);
-		CheatCheckbox("Jack-in-the-box no explosion", TK_CHEAT_JACK_NO_EXPLODE);
-		CheatCheckbox("No fog", TK_CHEAT_NO_FOG);
+		ImGui::SeparatorText("僵尸");
+		CheatCheckbox("僵尸无敌", TK_CHEAT_ZOMBIE_INVINCIBLE, TK_CHEAT_ZOMBIE_WEAK);
+		CheatCheckbox("僵尸虚弱", TK_CHEAT_ZOMBIE_WEAK, TK_CHEAT_ZOMBIE_INVINCIBLE);
+		CheatCheckbox("暂停刷怪", TK_CHEAT_STOP_SPAWNING);
+		CheatCheckbox("停滞不前", TK_CHEAT_STOP_ZOMBIES);
+		CheatCheckbox("核弹无坑", TK_CHEAT_NO_CRATER);
+		CheatCheckbox("冰车无痕", TK_CHEAT_NO_ICE_TRAIL);
+		CheatCheckbox("丑椒不爆", TK_CHEAT_JACK_NO_EXPLODE);
+		CheatCheckbox("清除浓雾", TK_CHEAT_NO_FOG);
 
-		ImGui::SeparatorText("Economy / planting");
-		CheatCheckbox("Auto collect", TK_CHEAT_AUTO_COLLECT);
-		CheatCheckbox("No loot drop", TK_CHEAT_NO_LOOT);
-		CheatCheckbox("Free planting", TK_CHEAT_FREE_PLANT);
-		CheatCheckbox("Plant anywhere", TK_CHEAT_PLANT_ANYWHERE);
-		CheatCheckbox("Fast belt", TK_CHEAT_FAST_BELT);
-		CheatCheckbox("Lock shovel", TK_CHEAT_LOCK_SHOVEL);
-		CheatCheckbox("Unlock sun limit", TK_CHEAT_UNLOCK_SUN);
+		ImGui::SeparatorText("经济 / 种植");
+		CheatCheckbox("自动收集", TK_CHEAT_AUTO_COLLECT);
+		CheatCheckbox("不掉战利品", TK_CHEAT_NO_LOOT);
+		CheatCheckbox("免费用卡", TK_CHEAT_FREE_PLANT);
+		CheatCheckbox("随意放置", TK_CHEAT_PLANT_ANYWHERE);
+		CheatCheckbox("无缝传送", TK_CHEAT_FAST_BELT);
+		CheatCheckbox("连续铲子", TK_CHEAT_LOCK_SHOVEL);
+		CheatCheckbox("解锁阳光", TK_CHEAT_UNLOCK_SUN);
 
-		ImGui::SeparatorText("Misc");
-		CheatCheckbox("Run in background", TK_CHEAT_BACKGROUND);
-		CheatCheckbox("Read-only save data", TK_CHEAT_READONLY);
-		CheatCheckbox("Unlock limbo page", TK_CHEAT_UNLOCK_LIMBO);
-		CheatCheckbox("Visible vases", TK_CHEAT_SEE_VASE);
-		CheatCheckbox("Fertilizer x10", TK_CHEAT_FERTILIZER);
-		CheatCheckbox("Bug spray x10", TK_CHEAT_BUG_SPRAY);
-		CheatCheckbox("Tree food x10", TK_CHEAT_TREE_FOOD);
-		CheatCheckbox("Chocolate x10", TK_CHEAT_CHOCOLATE);
+		ImGui::SeparatorText("杂项");
+		CheatCheckbox("后台运行", TK_CHEAT_BACKGROUND);
+		CheatCheckbox("存档只读", TK_CHEAT_READONLY);
+		CheatCheckbox("显示隐藏页面", TK_CHEAT_UNLOCK_LIMBO);
+		CheatCheckbox("罐子透视", TK_CHEAT_SEE_VASE);
+		CheatCheckbox("花肥x10", TK_CHEAT_FERTILIZER);
+		CheatCheckbox("杀虫剂x10", TK_CHEAT_BUG_SPRAY);
+		CheatCheckbox("树肥x10", TK_CHEAT_TREE_FOOD);
+		CheatCheckbox("巧克力x10", TK_CHEAT_CHOCOLATE);
 	}
 
 	void DrawBattleTab()
@@ -435,43 +697,43 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		Board* aBoard = GetBoard();
 		if (aBoard == nullptr)
 		{
-			ImGui::TextDisabled("Start or load a level first.");
+			ImGui::TextDisabled("请先进入或读取关卡。");
 			return;
 		}
 
-		ImGui::SeparatorText("Resources");
+		ImGui::SeparatorText("资源");
 		int aSun = gPvzToolkitBridge.sun != nullptr ? *gPvzToolkitBridge.sun : 0;
 		ImGui::SetNextItemWidth(220.0f);
-		if (ImGui::InputInt("Sun", &aSun) && gPvzToolkitBridge.sun != nullptr)
+		if (ImGui::InputInt("阳光", &aSun) && gPvzToolkitBridge.sun != nullptr)
 			*gPvzToolkitBridge.sun = aSun < 0 ? 0 : aSun;
 		ImGui::SameLine();
-		if (ImGui::Button("+1000 Sun") && gPvzToolkitBridge.sun != nullptr)
+		if (ImGui::Button("+1000 阳光") && gPvzToolkitBridge.sun != nullptr)
 			*gPvzToolkitBridge.sun += 1000;
 
 		int aCoins = gPvzToolkitBridge.money != nullptr ? *gPvzToolkitBridge.money : 0;
 		ImGui::SetNextItemWidth(220.0f);
-		if (ImGui::InputInt("Coins", &aCoins) && gPvzToolkitBridge.money != nullptr)
+		if (ImGui::InputInt("金币", &aCoins) && gPvzToolkitBridge.money != nullptr)
 			*gPvzToolkitBridge.money = aCoins < 0 ? 0 : aCoins;
 
-		ImGui::SeparatorText("Level / rounds");
+		ImGui::SeparatorText("关卡 / 轮数");
 		int aLevel = gPvzToolkitBridge.adventureLevel != nullptr ? *gPvzToolkitBridge.adventureLevel : aBoard->mLevel;
 		ImGui::SetNextItemWidth(220.0f);
-		if (ImGui::InputInt("Level", &aLevel) && gPvzToolkitBridge.adventureLevel != nullptr)
+		if (ImGui::InputInt("关卡", &aLevel) && gPvzToolkitBridge.adventureLevel != nullptr)
 			*gPvzToolkitBridge.adventureLevel = aLevel < 0 ? 0 : (aLevel > 999 ? 999 : aLevel);
 
 		bool aEndless = gPvzToolkitBridge.endlessRounds != nullptr;
 		int aRounds = aEndless ? *gPvzToolkitBridge.endlessRounds : 0;
 		ImGui::SetNextItemWidth(220.0f);
-		if (ImGui::InputInt(aEndless ? "Endless rounds" : "Endless rounds (n/a)", &aRounds) && aEndless)
+		if (ImGui::InputInt(aEndless ? "无尽轮数" : "无尽轮数（不可用）", &aRounds) && aEndless)
 			*gPvzToolkitBridge.endlessRounds = aRounds < 0 ? 0 : aRounds;
 		ImGui::SameLine();
-		ImGui::TextDisabled("(%s)", IsEndlessIZE() ? "IZE: next round number" : "survival / last stand only");
+		ImGui::TextDisabled("（%s）", IsEndlessIZE() ? "IZE：下一轮编号" : "仅生存 / 坚不可摧");
 
-		ImGui::SeparatorText("Debug");
+		ImGui::SeparatorText("调试");
 		int aDebug = gPvzToolkitBridge.debugMode != nullptr ? *gPvzToolkitBridge.debugMode : 0;
-		static const char* aDebugNames[] = { "Off", "Zombie spawn", "Music", "Memory", "Collision", "Grid debug" };
+		static const char* aDebugNames[] = { "关闭", "僵尸生成", "音乐", "内存", "碰撞", "网格调试" };
 		ImGui::SetNextItemWidth(220.0f);
-		if (ImGui::BeginCombo("Debug text", aDebug >= 0 && aDebug < 6 ? aDebugNames[aDebug] : "?"))
+		if (ImGui::BeginCombo("调试文字", aDebug >= 0 && aDebug < 6 ? aDebugNames[aDebug] : "?"))
 		{
 			for (int i = 0; i < 6; i++)
 			{
@@ -483,17 +745,17 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 
 		int aFrameDuration = gPvzToolkitBridge.frameDuration != nullptr ? *gPvzToolkitBridge.frameDuration : 10;
 		ImGui::SetNextItemWidth(320.0f);
-		if (ImGui::SliderInt("Frame duration (ms)", &aFrameDuration, 1, 100) && gPvzToolkitBridge.frameDuration != nullptr)
+		if (ImGui::SliderInt("帧生成时间(毫秒)", &aFrameDuration, 1, 100) && gPvzToolkitBridge.frameDuration != nullptr)
 			*gPvzToolkitBridge.frameDuration = aFrameDuration;
 
 		bool aShowFPS = gLawnApp != nullptr && gLawnApp->mShowFPS;
-		if (ImGui::Checkbox("Show FPS", &aShowFPS) && gLawnApp != nullptr)
+		if (ImGui::Checkbox("显示 FPS", &aShowFPS) && gLawnApp != nullptr)
 			gLawnApp->mShowFPS = aShowFPS;
 
-		ImGui::SeparatorText("Board");
-		ImGui::Text("Rows: %d   Columns: 9   IZE: %s   Pool: %s   Roof: %s",
-			aBoard->StageHas6Rows() ? 6 : 5, IsIZE() ? "yes" : "no",
-			aBoard->StageHasPool() ? "yes" : "no", aBoard->StageHasRoof() ? "yes" : "no");
+		ImGui::SeparatorText("棋盘");
+		ImGui::Text("行数: %d   列数: 9   IZE: %s   泳池: %s   屋顶: %s",
+			aBoard->StageHas6Rows() ? 6 : 5, IsIZE() ? "是" : "否",
+			aBoard->StageHasPool() ? "是" : "否", aBoard->StageHasRoof() ? "是" : "否");
 	}
 
 	void DrawSlotsTab()
@@ -501,18 +763,18 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		Board* aBoard = GetBoard();
 		if (aBoard == nullptr || gPvzToolkitBridge.slotCount <= 0)
 		{
-			ImGui::TextDisabled("Start a level first (seed bank not ready).");
+			ImGui::TextDisabled("请先进入关卡（卡槽尚未就绪）。");
 			return;
 		}
 
 		const int aSlotCount = gPvzToolkitBridge.slotCount;
 
-		ImGui::SeparatorText("Current seed bank");
+		ImGui::SeparatorText("当前卡槽");
 		if (ImGui::BeginTable("##slots", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg))
 		{
-			ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, 48.0f);
-			ImGui::TableSetupColumn("Card", ImGuiTableColumnFlags_WidthStretch);
-			ImGui::TableSetupColumn("Cost", ImGuiTableColumnFlags_WidthFixed, 64.0f);
+			ImGui::TableSetupColumn("格", ImGuiTableColumnFlags_WidthFixed, 48.0f);
+			ImGui::TableSetupColumn("卡片", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableSetupColumn("价格", ImGuiTableColumnFlags_WidthFixed, 64.0f);
 			ImGui::TableHeadersRow();
 
 			for (int i = 0; i < aSlotCount; i++)
@@ -534,15 +796,15 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (gSlotIndex < 0 || gSlotIndex >= aSlotCount)
 			gSlotIndex = 0;
 
-		ImGui::SeparatorText("Replace card");
-		ImGui::Text("Editing slot %d of %d", gSlotIndex + 1, aSlotCount);
+		ImGui::SeparatorText("替换卡片");
+		ImGui::Text("正在编辑第 %d 格（共 %d 格）", gSlotIndex + 1, aSlotCount);
 
 		const bool aIZE = IsEndlessIZE();
-		ImGui::RadioButton("Plant card", &gSlotKind, 0);
+		ImGui::RadioButton("植物卡", &gSlotKind, 0);
 		if (aIZE)
 		{
 			ImGui::SameLine();
-			ImGui::RadioButton("IZE zombie card", &gSlotKind, 1);
+			ImGui::RadioButton("IZE 僵尸卡", &gSlotKind, 1);
 		}
 		else if (gSlotKind == 1)
 		{
@@ -558,7 +820,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			const SeedList& aSeeds = PlantSeeds();
 			if (gSlotSeed < 0 || gSlotSeed >= aSeeds.mCount)
 				gSlotSeed = 0;
-			if (ImGui::BeginCombo("Plant", SeedName(aSeeds.mItems[gSlotSeed])))
+			if (ImGui::BeginCombo("植物", SeedName(aSeeds.mItems[gSlotSeed])))
 			{
 				for (int i = 0; i < aSeeds.mCount; i++)
 				{
@@ -567,7 +829,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 				}
 				ImGui::EndCombo();
 			}
-			ImGui::Checkbox("Imitater", &gSlotImitater);
+			ImGui::Checkbox("模仿者", &gSlotImitater);
 			aPreview = SeedName(aSeeds.mItems[gSlotSeed]);
 		}
 		else
@@ -576,7 +838,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			if (gSlotSeed < 0 || gSlotSeed >= aCards.mCount)
 				gSlotSeed = 0;
 			FormatIZCard(aCards.mItems[gSlotSeed], aPreviewBuffer, sizeof(aPreviewBuffer));
-			if (ImGui::BeginCombo("IZE card", aPreviewBuffer))
+			if (ImGui::BeginCombo("IZE 卡片", aPreviewBuffer))
 			{
 				for (int i = 0; i < aCards.mCount; i++)
 				{
@@ -590,7 +852,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			aPreview = aPreviewBuffer;
 		}
 
-		if (ImGui::Button("Apply card to slot", ImVec2(300.0f, 0.0f)))
+		if (ImGui::Button("应用卡片到该格", ImVec2(300.0f, 0.0f)))
 		{
 			int* aType = gPvzToolkitBridge.packetType[gSlotIndex];
 			int* aImitater = gPvzToolkitBridge.packetImitater[gSlotIndex];
@@ -620,15 +882,15 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			}
 		}
 		ImGui::SameLine();
-		ImGui::TextDisabled("-> %s", aPreview);
+		ImGui::TextDisabled("→ %s", aPreview);
 
-		ImGui::SeparatorText("Card cost");
+		ImGui::SeparatorText("卡片价格");
 		const int aMaxCostIndex = MaxPlantCostIndex();
-		ImGui::RadioButton("Plant cost", &gCostKind, 0);
+		ImGui::RadioButton("植物价格", &gCostKind, 0);
 		if (aIZE)
 		{
 			ImGui::SameLine();
-			ImGui::RadioButton("IZE zombie cost", &gCostKind, 1);
+			ImGui::RadioButton("IZE 僵尸价格", &gCostKind, 1);
 		}
 		else if (gCostKind == 1)
 		{
@@ -640,7 +902,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			const SeedList& aSeeds = PlantSeeds();
 			if (gCostIndex < 0 || gCostIndex >= aSeeds.mCount)
 				gCostIndex = 0;
-			if (ImGui::BeginCombo("Card to edit", SeedName(aSeeds.mItems[gCostIndex])))
+			if (ImGui::BeginCombo("编辑卡片", SeedName(aSeeds.mItems[gCostIndex])))
 			{
 				for (int i = 0; i < aSeeds.mCount && i <= aMaxCostIndex; i++)
 				{
@@ -660,7 +922,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 				gCostIndex = 0;
 			char aLabel[192];
 			FormatIZCard(aCards.mItems[gCostIndex], aLabel, sizeof(aLabel));
-			if (ImGui::BeginCombo("Card to edit", aLabel))
+			if (ImGui::BeginCombo("编辑卡片", aLabel))
 			{
 				for (int i = 0; i < aCards.mCount; i++)
 				{
@@ -684,40 +946,39 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			gCostValueDirty = false;
 		}
 		ImGui::SetNextItemWidth(220.0f);
-		ImGui::InputInt("New cost", &gCostValue);
+		ImGui::InputInt("新价格", &gCostValue);
 		ImGui::SameLine();
-		if (ImGui::Button("Set cost"))
+		if (ImGui::Button("设置价格"))
 		{
 			int aNewCost = gCostValue < 0 ? 0 : (gCostValue > 999999 ? 999999 : gCostValue);
 			SetCardCost(aIndex, aNewCost);
 			gCostValueDirty = true;
 		}
 		ImGui::SameLine();
-		ImGui::TextDisabled("current: %d", GetCardCost(aIndex));
+		ImGui::TextDisabled("当前: %d", GetCardCost(aIndex));
 	}
 
 	void DrawFormationTab()
 	{
-		ImGui::TextWrapped("Forces the IZE formation theme of the next round only. "
-			"Random = follow the normal weighted random rule.");
+		ImGui::TextWrapped("仅强制指定下一轮的 IZE 阵型主题；随机 = 按正常的加权随机规则。");
 		if (!IsEndlessIZE())
 		{
-			ImGui::TextDisabled("Only available in IZE endless modes (endless / full flowers / hard / enhanced / pool night / roof night).");
+			ImGui::TextDisabled("仅在 IZE 无尽类模式可用（无尽 / 满花 / 困难 / 增强 / 泳池黑夜 / 黑夜屋顶）。");
 			return;
 		}
 		if (gPvzToolkitBridge.nextIzFormation == nullptr)
 		{
-			ImGui::TextDisabled("Bridge not ready.");
+			ImGui::TextDisabled("桥接未就绪。");
 			return;
 		}
 
 		static const char* aNames[] = {
-			"Random", "Output", "Explosion", "Tilt", "Pierce", "Regen", "Mixed", "Control", "Death"
+			"随机", "输出", "爆炸", "倾斜", "穿透", "回复", "综合", "控制", "即死"
 		};
 		int aCurrent = *gPvzToolkitBridge.nextIzFormation;
 		int aSelected = aCurrent < 0 ? 0 : (aCurrent > 7 ? 8 : aCurrent + 1);
 		ImGui::SetNextItemWidth(260.0f);
-		if (ImGui::BeginCombo("Next formation", aNames[aSelected]))
+		if (ImGui::BeginCombo("下一关阵型", aNames[aSelected]))
 		{
 			for (int i = 0; i < 9; i++)
 			{
@@ -727,14 +988,14 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			ImGui::EndCombo();
 		}
 
-		if (ImGui::Button("Apply formation", ImVec2(260.0f, 0.0f)))
+		if (ImGui::Button("应用阵型", ImVec2(260.0f, 0.0f)))
 			*gPvzToolkitBridge.nextIzFormation = gFormation;
 
 		ImGui::SameLine();
-		ImGui::TextDisabled("current: %d", *gPvzToolkitBridge.nextIzFormation);
+		ImGui::TextDisabled("当前: %d", *gPvzToolkitBridge.nextIzFormation);
 
 		ImGui::Separator();
-		if (ImGui::Button("Reset to random", ImVec2(260.0f, 0.0f)))
+		if (ImGui::Button("恢复随机", ImVec2(260.0f, 0.0f)))
 			*gPvzToolkitBridge.nextIzFormation = -1;
 	}
 
@@ -743,7 +1004,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		Board* aBoard = GetBoard();
 		if (aBoard == nullptr)
 		{
-			ImGui::TextDisabled("Start a level first.");
+			ImGui::TextDisabled("请先进入关卡。");
 			return;
 		}
 
@@ -751,9 +1012,9 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (gSpawnRow >= aRows)
 			gSpawnRow = aRows - 1;
 
-		ImGui::SeparatorText("Target");
+		ImGui::SeparatorText("目标");
 		ImGui::SetNextItemWidth(120.0f);
-		if (ImGui::BeginCombo("Row", std::to_string((long long)gSpawnRow + 1).c_str()))
+		if (ImGui::BeginCombo("行", std::to_string((long long)gSpawnRow + 1).c_str()))
 		{
 			for (int i = 0; i < aRows; i++)
 				if (ImGui::Selectable(std::to_string((long long)i + 1).c_str(), gSpawnRow == i))
@@ -762,7 +1023,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		}
 		ImGui::SameLine();
 		ImGui::SetNextItemWidth(120.0f);
-		if (ImGui::BeginCombo("Column", std::to_string((long long)gSpawnCol + 1).c_str()))
+		if (ImGui::BeginCombo("列", std::to_string((long long)gSpawnCol + 1).c_str()))
 		{
 			for (int i = 0; i < 9; i++)
 				if (ImGui::Selectable(std::to_string((long long)i + 1).c_str(), gSpawnCol == i))
@@ -774,7 +1035,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (gSpawnZombie < 0 || gSpawnZombie >= (int)NUM_ZOMBIE_TYPES)
 			gSpawnZombie = (int)ZombieType::ZOMBIE_NORMAL;
 		ImGui::SetNextItemWidth(320.0f);
-		if (ImGui::BeginCombo("Zombie", ZombieName(gSpawnZombie)))
+		if (ImGui::BeginCombo("僵尸", ZombieName(gSpawnZombie)))
 		{
 			for (int i = 0; i < aZombies.mCount; i++)
 			{
@@ -789,7 +1050,7 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 		if (gSpawnPlant < 0 || gSpawnPlant >= aSeeds.mCount)
 			gSpawnPlant = 0;
 		ImGui::SetNextItemWidth(320.0f);
-		if (ImGui::BeginCombo("Plant", SeedName(aSeeds.mItems[gSpawnPlant])))
+		if (ImGui::BeginCombo("植物", SeedName(aSeeds.mItems[gSpawnPlant])))
 		{
 			for (int i = 0; i < aSeeds.mCount; i++)
 			{
@@ -799,73 +1060,73 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			ImGui::EndCombo();
 		}
 
-		ImGui::SeparatorText("Spawn");
-		if (ImGui::Button("Zombie at row/col", ImVec2(230.0f, 0.0f)))
+		ImGui::SeparatorText("出怪");
+		if (ImGui::Button("在行/列出僵尸", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(2, gSpawnRow, gSpawnCol, gSpawnZombie, 0);
 		ImGui::SameLine();
-		if (ImGui::Button("Plant at row/col", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("在行/列种植物", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(1, gSpawnRow, gSpawnCol, aSeeds.mItems[gSpawnPlant], 0);
 
 		if (IsIZE())
 		{
-			if (ImGui::Button("IZE zombie at col/row", ImVec2(230.0f, 0.0f)))
+			if (ImGui::Button("IZE 在列/行出僵尸", ImVec2(230.0f, 0.0f)))
 				PushToolkitCommand(15, gSpawnCol, gSpawnRow, gSpawnZombie, 0);
 			ImGui::SameLine();
-			if (ImGui::Button("IZE plant at col/row", ImVec2(230.0f, 0.0f)))
+			if (ImGui::Button("IZE 在列/行种植物", ImVec2(230.0f, 0.0f)))
 				PushToolkitCommand(14, gSpawnCol, gSpawnRow, aSeeds.mItems[gSpawnPlant], 0);
 		}
 
-		if (ImGui::Button("Zomboss", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("僵王", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(5, gSpawnRow, 0, 0, 0);
 		ImGui::SameLine();
-		if (ImGui::Button("Ladder at row/col", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("在行/列放梯子", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(4, gSpawnRow, gSpawnCol, 0, 0);
 
-		if (ImGui::Button("Grave at row/col", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("在行/列放墓碑", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(3, gSpawnRow, gSpawnCol, 0, 0);
 		ImGui::SameLine();
-		if (ImGui::Button("Rake at row/col", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("在行/列放钉耙", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(13, gSpawnRow, gSpawnCol, 0, 0);
 
-		ImGui::SeparatorText("Clear");
-		if (ImGui::Button("Kill all zombies", ImVec2(230.0f, 0.0f)))
+		ImGui::SeparatorText("清除");
+		if (ImGui::Button("清僵尸", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(6, 0, 0, 0, 0);
 		ImGui::SameLine();
-		if (ImGui::Button("Clear all plants", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("清植物", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(7, 0, 0, 0, 0);
 
-		if (ImGui::Button("Clear all grid items", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("清场地物件", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(8, 0, 0, 0, 0);
 		ImGui::SameLine();
 		unsigned int aGraveMask = (1u << GRIDITEM_GRAVESTONE) | (1u << GRIDITEM_LADDER) | (1u << GRIDITEM_RAKE);
-		if (ImGui::Button("Clear graves/ladders/rakes", ImVec2(230.0f, 0.0f)))
+		if (ImGui::Button("清墓碑/梯子/钉耙", ImVec2(230.0f, 0.0f)))
 			PushToolkitCommand(11, (int)aGraveMask, 0, 0, 0);
 	}
 
 	void DrawMiscTab()
 	{
-		ImGui::SeparatorText("One-shot profile actions");
-		if (ImGui::Button("Unlock everything", ImVec2(280.0f, 0.0f)))
+		ImGui::SeparatorText("一次性存档操作");
+		if (ImGui::Button("解锁全部", ImVec2(280.0f, 0.0f)))
 			gPvzToolkitBridge.command = TK_COMMAND_UNLOCK_ALL;
 		ImGui::SameLine();
-		ImGui::TextDisabled("level 50, all modes, coins, all store plants");
+		ImGui::TextDisabled("50 关、全部模式、金币、商店植物");
 
-		if (ImGui::Button("Direct win current level", ImVec2(280.0f, 0.0f)))
+		if (ImGui::Button("直接过关", ImVec2(280.0f, 0.0f)))
 			gPvzToolkitBridge.command = TK_COMMAND_DIRECT_WIN;
 
-		ImGui::SeparatorText("Music");
+		ImGui::SeparatorText("音乐");
 		static const char* aMusicNames[] = {
-			"Grasswalk (day)", "Moongrains (night)", "Watery Graves (pool)", "Rigor Mormist (fog)",
-			"Graze the Roof", "Choose your seeds", "Crazy Dave main theme", "Zen garden",
-			"Cerebrawl (puzzle)", "Loonboon (minigame)", "Conveyor", "Brainiac Maniac (boss)",
-			"Zombies on your lawn", "-", "-"
+			"-", "草地漫步（白天）", "月下谷物（黑夜）", "水之墓（泳池）", "僵雾墓园（浓雾）",
+			"啃食屋顶（屋顶）", "选择你的种子", "疯狂戴夫主题曲", "禅境花园",
+			"脑力大战（解谜）", "草坪狂欢（小游戏）", "传送带", "僵王博士（Boss）",
+			"草坪上的僵尸", "-"
 		};
 		int aTuneCount = (int)MusicTune::NUM_MUSIC_TUNES;
 		int aTune = gMusicTune;
 		if (aTune < 1 || aTune >= aTuneCount)
 			aTune = 1;
 		ImGui::SetNextItemWidth(320.0f);
-		if (ImGui::BeginCombo("Track", aMusicNames[aTune]))
+		if (ImGui::BeginCombo("曲目", aMusicNames[aTune]))
 		{
 			for (int i = 1; i < aTuneCount && i < 16; i++)
 			{
@@ -875,17 +1136,17 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 			ImGui::EndCombo();
 		}
 		ImGui::SameLine();
-		if (ImGui::Button("Play", ImVec2(120.0f, 0.0f)))
+		if (ImGui::Button("播放", ImVec2(120.0f, 0.0f)))
 			PushToolkitCommand(9, gMusicTune, 0, 0, 0);
 
-		ImGui::SeparatorText("Panel");
-		if (ImGui::Button("Hide panel", ImVec2(200.0f, 0.0f)))
+		ImGui::SeparatorText("面板");
+		if (ImGui::Button("隐藏面板", ImVec2(200.0f, 0.0f)))
 			gVisible = false;
 
 		ImGui::Separator();
-		ImGui::TextDisabled("In-process toolkit panel: works on Windows and Android.");
-		ImGui::TextDisabled("On PC the external PvZToolkit.exe still works at the same time.");
-		ImGui::TextDisabled("Bridge: %s v%u, size %u", gPvzToolkitBridge.magic, gPvzToolkitBridge.version, gPvzToolkitBridge.size);
+		ImGui::TextDisabled("游戏内修改器面板：Windows 与 Android 通用。");
+		ImGui::TextDisabled("PC 上仍可同时使用外部 PvZToolkit.exe。");
+		ImGui::TextDisabled("桥接: %s v%u, 大小 %u", gPvzToolkitBridge.magic, gPvzToolkitBridge.version, gPvzToolkitBridge.size);
 	}
 
 	void DrawMainWindow()
@@ -906,56 +1167,56 @@ float gPanelRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 #endif
 
 		bool aOpen = gVisible;
-		if (ImGui::Begin("PvZ Toolkit (in-game)", &aOpen,
+		if (ImGui::Begin("PvZ 修改器（游戏内）", &aOpen,
 			ImGuiWindowFlags_NoCollapse))
 		{
 			DrawStatusLine();
-		{
-			const ImVec2 aPos = ImGui::GetWindowPos();
-			const ImVec2 aSize = ImGui::GetWindowSize();
-			gPanelRect[0] = aPos.x; gPanelRect[1] = aPos.y;
-			gPanelRect[2] = aPos.x + aSize.x; gPanelRect[3] = aPos.y + aSize.y;
-		}
+			{
+				const ImVec2 aPos = ImGui::GetWindowPos();
+				const ImVec2 aSize = ImGui::GetWindowSize();
+				gPanelRect[0] = aPos.x; gPanelRect[1] = aPos.y;
+				gPanelRect[2] = aPos.x + aSize.x; gPanelRect[3] = aPos.y + aSize.y;
+			}
 			ImGui::Separator();
 
 			if (ImGui::BeginTabBar("##toolkit_tabs"))
 			{
-				if (ImGui::BeginTabItem("Cheats"))
+				if (ImGui::BeginTabItem("作弊"))
 				{
 					ImGui::BeginChild("##cheat_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawCheatsTab();
 					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Battle"))
+				if (ImGui::BeginTabItem("战场"))
 				{
 					ImGui::BeginChild("##battle_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawBattleTab();
 					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Slots"))
+				if (ImGui::BeginTabItem("卡槽"))
 				{
 					ImGui::BeginChild("##slots_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawSlotsTab();
 					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Formation"))
+				if (ImGui::BeginTabItem("阵型"))
 				{
 					ImGui::BeginChild("##formation_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawFormationTab();
 					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Spawn"))
+				if (ImGui::BeginTabItem("出怪"))
 				{
 					ImGui::BeginChild("##spawn_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawSpawnTab();
 					ImGui::EndChild();
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Misc"))
+				if (ImGui::BeginTabItem("杂项"))
 				{
 					ImGui::BeginChild("##misc_scroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
 					DrawMiscTab();
@@ -978,16 +1239,23 @@ namespace PvzToolkitOverlay
 		if (aContext == nullptr)
 			return;
 
+		// Load the system CJK font once (before the first NewFrame locks the
+		// font atlas).
+		InitializeFonts();
+
 		ImGuiIO& aIO = ImGui::GetIO();
 		aIO.IniFilename = nullptr;			// never drop imgui.ini into the game folder
 #ifdef __ANDROID__
-		// The overlay works in the 800x600 logical canvas, so the default 13 px
-		// font is the right size (no extra scale).  style.FontScaleDpi is also
-		// forced to 1.0 in LawnApp::MakeWindow() on Android.
+		// 11 px CJK font on the 800x600 logical canvas (the device scales the
+		// whole canvas by ~2.4x).  FontScaleMain is the ImGui 1.92 way of
+		// scaling text; io.FontGlobalScale must stay at 1.0 (it asserts when
+		// used above 1.0 together with FontScaleMain != 1.0).
 		aIO.FontGlobalScale = 1.0f;
 		ImGui::GetStyle().FontScaleMain = 1.0f;
 #else
-		aIO.FontGlobalScale = 1.35f;		// touch friendly; default font is 13 px
+		// Keep the previous on-screen text size: 13 px * 1.35.
+		aIO.FontGlobalScale = 1.0f;
+		ImGui::GetStyle().FontScaleMain = 1.35f;
 #endif
 
 		ApplyTouchStyle(aContext);
