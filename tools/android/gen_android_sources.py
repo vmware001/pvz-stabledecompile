@@ -94,6 +94,8 @@ ANDROID_PLATFORM = [
     "SexyAppFramework/platform/android/ModVal_stub.cpp",
     "SexyAppFramework/platform/android/SysFont_portable.cpp",
     "SexyAppFramework/platform/android/SDL3TTF_stub.cpp",
+    # In-game ImGui trainer overlay is Android-only (the PC build keeps using the separate PvZToolkit.exe).
+    "SexyAppFramework/ToolkitOverlay.cpp",
 ]
 
 

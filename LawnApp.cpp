@@ -374,7 +374,9 @@ SDL_Cursor* LawnApp::mSDLNoCursor = nullptr;
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 #include <backends/imgui_impl_sdlrenderer3.h>
+#ifdef __ANDROID__
 #include "SexyAppFramework/ToolkitOverlay.h"
+#endif
 #ifdef __ANDROID__
 #include "SexyAppFramework/platform/android/AndroidDebug.h"
 #endif
@@ -781,8 +783,8 @@ void LawnApp::MakeWindow()
 bool LawnApp::DrawDirtyStuff()
 {
 	if (mIsPlayingVideo) return true;
-#if _HAS_TOOLKIT_OVERLAY
-	// 游戏内悬浮窗修改器(触摸友好, Android 也复用同一套代码). 粒子编辑器自己管理 ImGui 帧.
+#if _HAS_TOOLKIT_OVERLAY && defined(__ANDROID__)
+	// 游戏内悬浮窗修改器(仅 Android: PC 版继续用独立的 PvZToolkit.exe). 粒子编辑器自己管理 ImGui 帧.
 	if (!(IsParticleEditor() && mParticleScreen != nullptr))
 		PvzToolkitOverlay::Frame();
 #endif
@@ -883,8 +885,11 @@ bool LawnApp::UpdateAppStep(bool* updated)
 				aEventX = event.button.x;
 				aEventY = event.button.y;
 			}
-			const bool aImGuiWantsMouse =
-				_HAS_TOOLKIT_OVERLAY && PvzToolkitOverlay::WantsMouseAt(aEventX, aEventY);
+#if _HAS_TOOLKIT_OVERLAY && defined(__ANDROID__)
+			const bool aImGuiWantsMouse = PvzToolkitOverlay::WantsMouseAt(aEventX, aEventY);
+#else
+			const bool aImGuiWantsMouse = false;
+#endif
 #define PVZ_IMGUI_WANTS_MOUSE aImGuiWantsMouse
 #else
 #define PVZ_IMGUI_WANTS_MOUSE imguiWantsMouse

@@ -258,7 +258,7 @@ EXIT /B 0</Command>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='DebugGOTY|Win32'">
     <ClCompile>
-      <AdditionalOptions>/utf-8 /wd4996 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/wd4996 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>_LIB;_WINDOWS;_VISUALC_;_JPEGLIB_;OPTIMIZE_SOFTWARE_DRAWING;DO_FIX_BUGS;_ENABLE_DRM_FOR__DEBUGGING;_WIN32;WIN32;_CRT_SECURE_NO_WARNINGS;_DEBUG;_GOTY;GOTY;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <PrecompiledHeader>
       </PrecompiledHeader>
@@ -433,7 +433,7 @@ EXIT /B 0</Command>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseGOTY|Win32'">
     <ClCompile>
-      <AdditionalOptions>/utf-8 /Oy- /wd4996 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalOptions>/Oy- /wd4996 %(AdditionalOptions)</AdditionalOptions>
       <PreprocessorDefinitions>_LIB;_WINDOWS;_VISUALC_;_JPEGLIB_;OPTIMIZE_SOFTWARE_DRAWING;DO_FIX_BUGS;_ENABLE_DRM_FOR__DEBUGGING;_WIN32;WIN32;NDEBUG;_GOTY;GOTY;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <PrecompiledHeader>
@@ -569,8 +569,7 @@ EXIT /B 0</Command>
     <ClCompile Include="..\Lawn\Zombie.cpp" />
     <ClCompile Include="..\main.cpp" />
     <ClCompile Include="..\Editor\ParticleScreen.cpp" />
-    <ClCompile Include="..\SexyAppFramework\ToolkitOverlay.cpp" />
-    <ClCompile Include="..\Resources.cpp" />
+        <ClCompile Include="..\Resources.cpp" />
     <ClCompile Include="..\Lawn\Widget\GameButton.cpp" />
     <ClCompile Include="..\Lawn\GameObject.cpp" />
     <ClCompile Include="..\Lawn\GridItem.cpp" />
@@ -1242,8 +1241,7 @@ EXIT /B 0</Command>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\Editor\ParticleScreen.h" />
-    <ClInclude Include="..\SexyAppFramework\ToolkitOverlay.h" />
-    <ClInclude Include="..\include\ImageLib\ImageLib.h" />
+        <ClInclude Include="..\include\ImageLib\ImageLib.h" />
     <ClInclude Include="..\include\ImageLib\jpeg\jpeglib.h" />
     <ClInclude Include="..\include\imgui\backends\imgui_impl_sdl3.h" />
     <ClInclude Include="..\include\imgui\backends\imgui_impl_sdlrenderer3.h" />
