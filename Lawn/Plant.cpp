@@ -103,6 +103,16 @@ int* GetIZombiePlantCosts(GameMode theMode)
         theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
         return gIZombiePlantCosts;
 
+    // 泳池黑夜: 气球僵尸卡(16)固定 200, 矿工僵尸卡(17)降到 100 (其它增强类模式价格不变)
+    static int aPoolNightCosts[33] = {
+        50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
+        75, 175, 125, 75, 125, 200, 100, 175, 100, 100, 150,
+        150, 250, 50, 1500, 50, 150, 125, 100, 50, 175, 300
+    };
+    static_assert(ZOMBIE_BALLOON == 16 && ZOMBIE_DIGGER == 17);
+    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
+        return aPoolNightCosts;
+
     static int aEnhancedCosts[33] = {
         50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
         75, 175, 125, 75, 125, 200, 125, 175, 100, 100, 150,
