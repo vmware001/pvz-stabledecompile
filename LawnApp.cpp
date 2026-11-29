@@ -51,6 +51,7 @@
 
 #ifdef __ANDROID__
 #include "SexyAppFramework/platform/android/AndroidAudio.h"
+#include "SexyAppFramework/platform/android/AndroidDebug.h"
 #endif
 
 #include "Lawn/SeedPacket.h"
@@ -744,6 +745,10 @@ void LawnApp::MakeWindow()
 	}
 	SDL_SetRenderVSync(mSDLRenderer, mEnableVsync);
 	SDL_SetRenderLogicalPresentation(mSDLRenderer, mWidth, mHeight, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+#ifdef __ANDROID__
+	// 一次性记录真实渲染路径(后端/VSync/窗口尺寸/黑边矩形), 供真机性能诊断.
+	AndroidDebug::LogVideoInfo(mSDLRenderer, mSDLWindow, mWidth, mHeight);
+#endif
 	mHWnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(mSDLWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
 
 	mWidgetManager->mWidth = mWidth;
@@ -782,6 +787,19 @@ void LawnApp::MakeWindow()
 
 bool LawnApp::DrawDirtyStuff()
 {
+#ifdef __ANDROID__
+	// 绘制阶段总耗时(不含 UpdateAppStep), 每秒汇总一次.
+	struct PerfDrawScope
+	{
+		Uint64 mStart = SDL_GetPerformanceCounter();
+		~PerfDrawScope()
+		{
+			double aMs = (double)(SDL_GetPerformanceCounter() - mStart) * 1000.0 /
+				(double)SDL_GetPerformanceFrequency();
+			AndroidDebug::PerfAddDraw(aMs);
+		}
+	} aPerfDrawScope;
+#endif
 	if (mIsPlayingVideo) return true;
 #if _HAS_TOOLKIT_OVERLAY && defined(__ANDROID__)
 	// 游戏内悬浮窗修改器(仅 Android: PC 版继续用独立的 PvZToolkit.exe). 粒子编辑器自己管理 ImGui 帧.
@@ -799,16 +817,43 @@ bool LawnApp::DrawDirtyStuff()
 void LawnApp::Redraw(Rect* theClipRect)
 {
 	if (mIsPlayingVideo) return;
+#ifdef __ANDROID__
+	// 提交阶段(ImGui + SDL_RenderPresent)耗时; 同时按 present 次数统计帧率.
+	Uint64 aPerfPresentStart = SDL_GetPerformanceCounter();
+#endif
 	//SexyAppBase::Redraw(theClipRect);
 	if (auto drawData = ImGui::GetDrawData())
 	{
+#ifdef __ANDROID__
+		// Android 修改器面板按窗口像素(device px)绘制, 才能停靠到 4:3 游戏区两侧的黑边里.
+		// 关掉 SDL 的 800x600 逻辑呈现渲染这一遍, 画完立刻恢复, 不影响游戏自身绘制.
+		PvzToolkitOverlay::BeginPixelRender(mSDLRenderer);
 		ImGui_ImplSDLRenderer3_RenderDrawData(drawData, mSDLRenderer);
+		// Debug aid: file-triggered framebuffer screenshot (no F10 key on phones).
+		// Read it inside the pixel-space pass so the capture covers the full
+		// 2560x1440 window (game area + both letterbox bars with the panel).
+		AndroidDebug::MaybeSaveScreenshot(mSDLRenderer);
+		PvzToolkitOverlay::EndPixelRender(mSDLRenderer, mWidth, mHeight);
+#else
+		ImGui_ImplSDLRenderer3_RenderDrawData(drawData, mSDLRenderer);
+#endif
 	}
 #ifdef __ANDROID__
-	// Debug aid: file-triggered framebuffer screenshot (no F10 key on phones).
-	AndroidDebug::MaybeSaveScreenshot(mSDLRenderer);
+	if (ImGui::GetDrawData() == nullptr)
+	{
+		// 没有 ImGui 帧时也要处理截图请求, 保持旧的调试行为.
+		AndroidDebug::MaybeSaveScreenshot(mSDLRenderer);
+	}
 #endif
 	SDL_RenderPresent(mSDLRenderer);
+#ifdef __ANDROID__
+	{
+		double aMs = (double)(SDL_GetPerformanceCounter() - aPerfPresentStart) * 1000.0 /
+			(double)SDL_GetPerformanceFrequency();
+		AndroidDebug::PerfAddPresent(aMs);
+		AndroidDebug::PerfFramePresented();
+	}
+#endif
 }
 
 static int mouseMoveCount = 0;
@@ -836,6 +881,19 @@ bool IsRealMouseMove(const SDL_Event& e)
 
 bool LawnApp::UpdateAppStep(bool* updated)
 {
+#ifdef __ANDROID__
+	// 帧耗时统计(见 platform/android/AndroidDebug.cpp): 每秒向 logcat 打一行 PVZPERF.
+	struct PerfUpdateScope
+	{
+		Uint64 mStart = SDL_GetPerformanceCounter();
+		~PerfUpdateScope()
+		{
+			double aMs = (double)(SDL_GetPerformanceCounter() - mStart) * 1000.0 /
+				(double)SDL_GetPerformanceFrequency();
+			AndroidDebug::PerfAddUpdate(aMs);
+		}
+	} aPerfUpdateScope;
+#endif
 	if (updated != nullptr)
 		*updated = false;
 
@@ -902,7 +960,12 @@ bool LawnApp::UpdateAppStep(bool* updated)
 			if (event.type != SDL_EVENT_FINGER_DOWN && event.type != SDL_EVENT_FINGER_UP &&
 				event.type != SDL_EVENT_FINGER_MOTION && event.type != SDL_EVENT_FINGER_CANCELED)
 			{
+#ifdef __ANDROID__
+				// 事件已经转换成 800x600 逻辑坐标; 面板用窗口像素, 由 overlay 内部换算.
+				PvzToolkitOverlay::ProcessEvent(&event);
+#else
 				ImGui_ImplSDL3_ProcessEvent(&event);
+#endif
 			}
 
 			if (IsScreenSaver()) {
