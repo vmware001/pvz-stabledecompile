@@ -175,6 +175,24 @@ cache_diag=cache_diag.txt (最近 3 次启动的详细诊断)
 | 回读不可用时僵尸压扁（静态纹理纵向压缩兜底） | `C2_noreadback_client.png`、`C2_fb1.png` |
 | 回读不可用时植物压扁（缓存纹理直接绘制） | `C2_noreadback_client.png` 左侧压扁植物 |
 
+压扁相关截图由**临时 Debug 测试钩子**（`PVZ_TEST_SQUISH`：直接调用
+`Zombie::Squish()/Plant::Squish()`，并在屏幕右侧空地放出僵尸）触发——与游戏内
+"倭瓜/窝瓜僵尸砸中植物"、"窝瓜植物砸中僵尸"走的是**同一入口**；测试钩子只延长了
+尸体停留时间便于截图，**提交前已全部删除**（最终 Debug/Release 构建不含任何测试钩子）。
+压扁绘制代码与截图中的构建逐字节相同。
+
+最终交付构建（不含测试钩子的 Debug/Release）的实机验证：
+
+- Debug：进 IZE 增强 → 蹦极卡完整、点选后放置预览幽灵图正常（截图见上表 FINAL 系列）、
+  连续出怪/换卡无 crash.txt；
+- Release（桌面安装包同源构建）：标题 → 解谜模式 → IZE Enhanced 正常进入，
+  `renderer.txt`/`cache_diag.txt` 正常生成，`cache_diag` 含
+  `version=1.32` 与 `[img] zombie=bungee ... tex=480x1944 readback=bits`，无 crash.txt；
+- 打包后的 `dist/pkg/PvZ_GOTY/PlantsVsZombies.exe` 直接启动冒烟通过（诊断文件正常生成）。
+  注意：真实玩法里"窝瓜砸扁"的触发依赖关卡随机阵型里有窝瓜/窝瓜僵尸命中，
+  本次没有刻意刷到该事件再截图；压扁图案的可见性由上述同一入口的测试钩子截图证明。
+
+
 `cache_diag.txt` 关键行（Debug，模拟 3.6 + 无回读）：
 
 ```
@@ -193,15 +211,20 @@ cache_diag=cache_diag.txt (最近 3 次启动的详细诊断)
 ## 五、构建
 
 - Debug：`.trash\build_debug.bat` → `BUILD_EXIT=0`
-- Release：`build_release.sh`（自动升版本 1.31 → **1.32**）→ 见发布产物说明
+- Release：`.trash\build_release.bat` → `BUILD_EXIT=0`
 - 修改全部在 PC 共用代码里，未使用 Android 专属路径；`LawnApp::MakeWindow` 只新增
   渲染器创建/探测段，未改 Android letterbox / 逻辑呈现代码；`ReanimationLawn.cpp`
   改动对 Android 无害（诊断文件写失败会静默跳过），Android 仍走原有回读路径。
+- 提交：`aba5c4c`（master，已 push origin）。
 
 ## 六、发布
 
-- 版本：**PC 1.32**（桌面 `PvZ_GOTY_Setup_1.32.exe`，服务器 `version.txt` = 1.32）
-- 已提交并 push `origin master`（commit 见仓库）
+- 版本：**PC 1.32**（`_deps/VERSION` 1.31 → 1.32，`build_release.sh` 自动升版）
+- 产物：
+  - `dist/PvZ_GOTY_Setup_1.32.exe`（94.5 MB）与桌面同名安装包
+  - `dist/PvZ_GOTY-1.32.zip`（117 MB 更新包）
+  - 更新源：`D:\nginx\html\pvz\version.txt` = `1.32`，`PvZ_GOTY-1.32.zip` 已发布
+  - 安装目录 `version.txt` = `1.32`（`cache_diag.txt` 的 `version=` 字段即读它）
 
 ## 七、未验证项 / 用户侧验证步骤
 
@@ -209,12 +232,18 @@ cache_diag=cache_diag.txt (最近 3 次启动的详细诊断)
 未直接验证；本机用 `PVZ_FORCE_DISPLAY_SCALE=3.6`（倍率）+
 `PVZ_FORCE_MAX_TEX_SIZE=2048/8192`（纹理上限）+ `PVZ_FORCE_NO_READBACK=1`（回读）
 分别模拟并验证。Android 构建本次未跑（改动对 Android 无害，但未实测）。
+另外：真实玩法里"窝瓜砸扁"的触发是随机的（取决于关卡阵型里有窝瓜/窝瓜僵尸），
+本次没有刷到该事件后截图；压扁图案可见性由同一入口的测试钩子截图证明
+（钩子已从提交中删除）。
+
+**那台机器仍异常时，请回传**：安装目录下 `renderer.txt`、`cache_diag.txt`、
+`version.txt`（三个都是纯文本，直接发文件即可）。
 
 **请用户装 1.32 后这样验证**：
 
 1. 进 IZE 增强，看卡槽蹦极卡（100 阳光那格）是否显示完整蹦极僵尸；点选后看
    光标/放置预览幽灵图位置是否正常；
 2. 用倭瓜僵尸砸植物、用倭瓜砸僵尸，确认两种压扁图案都出现；
-3. 若仍异常，把安装目录下 **`renderer.txt` + `cache_diag.txt`**（以及 `version.txt`）
-   发给开发者——里面已有后端名、显示模式/content_scale、缓存倍率、每张缓存图的
-   尺寸与失败原因、回读探测结果，可直接定位是"纹理创建失败"还是"回读失败"或其它。
+3. 若仍异常，把上述三个诊断文件发给开发者——`cache_diag.txt` 里已有后端名、
+   显示模式/content_scale、缓存倍率、每张缓存图的尺寸与失败原因、回读探测结果，
+   可直接定位是"纹理创建失败"还是"回读失败"或其它。
