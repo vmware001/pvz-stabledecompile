@@ -808,7 +808,7 @@ bool Reanimation::DrawTrack(Graphics* g, int theTrackIndex, int theRenderGroup, 
 		if (!aImage->mSanded) 
 		{
 			aImage->mSanded = true;
-			FixPixelsOnAlphaEdgeForBlending(aImage);
+			FixPixelsOnAlphaEdgeForBlending(aImage, 2);
 		}
 
 		int aCelWidth = aImage->GetCelWidth();

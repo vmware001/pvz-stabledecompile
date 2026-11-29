@@ -197,7 +197,10 @@ void					TodDrawImageCelCenterScaledF(Graphics* g, Image* theImageStrip, float t
 void					TodBltMatrix(Graphics* g, Image* theImage, const SexyMatrix3& theTransform, const Rect& theClipRect, const Color& theColor, int theDrawMode, const Rect& theSrcRect);
 void					TodMarkImageForSanding(Image* theImage);
 void					TodSandImageIfNeeded(Image* theImage);
-void					FixPixelsOnAlphaEdgeForBlending(Image* theImage);
+// theReason is only used by the Android performance counters (see
+// platform/android/AndroidDebug.h): 1=TodSandImageIfNeeded, 2=Reanimator mSanded,
+// 3=FilterEffectCreateImage, 4=ReanimAtlas.
+void					FixPixelsOnAlphaEdgeForBlending(Image* theImage, int theReason = 0);
 ulong					AverageNearByPixels(MemoryImage* theImage, ulong* thePixel, int x, int y);
 void					Tod_SWTri_AddAllDrawTriFuncs();
 

@@ -260,5 +260,5 @@ void ReanimAtlas::ReanimAtlasCreate(ReanimatorDefinition* theReanimDef)
 		aMemoryGraphis.DrawImage(aImage->mOriginalImage, aImage->mX, aImage->mY);  // 将原贴图绘制在图集上
 	}
 
-	FixPixelsOnAlphaEdgeForBlending(mMemoryImage);  // 将所有透明像素的颜色修正为其周围像素颜色的平均值
+	FixPixelsOnAlphaEdgeForBlending(mMemoryImage, 4);  // 将所有透明像素的颜色修正为其周围像素颜色的平均值
 }

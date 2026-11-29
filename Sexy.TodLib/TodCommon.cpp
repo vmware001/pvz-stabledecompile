@@ -16,6 +16,11 @@
 #include "../SexyAppFramework/D3DInterface.h"
 #include "../SexyAppFramework/SDL3Image.h"
 
+#ifdef __ANDROID__
+#include <SDL3/SDL.h>
+#include "../SexyAppFramework/platform/android/AndroidDebug.h"
+#endif
+
 //0x510BC0
 void Tod_SWTri_AddAllDrawTriFuncs()
 {
@@ -611,11 +616,16 @@ void TodMarkImageForSanding(Image* theImage)
 void TodSandImageIfNeeded(Image* theImage)
 {
 	MemoryImage* aImage = (MemoryImage*)theImage;
-	if (TestBit(aImage->mD3DFlags, D3DIMAGEFLAG_SANDING))
+	// NOTE: D3DIMAGEFLAG_SANDING is a *mask* (0x1000), while SetBit/TestBit take a
+	// bit index.  Passing the mask to them shifted by 4096 (undefined behaviour ->
+	// x86 masks the count to 5 bits, i.e. it tested/cleared bit 0 instead), so the
+	// "sanded" flag was never cleared correctly and FixPixelsOnAlphaEdgeForBlending
+	// re-ran for every image on every frame (50+ ms/frame in busy IZE levels).
+	// Use plain mask operations here: sand once, then clear the flag.
+	if (aImage != nullptr && (aImage->mD3DFlags & D3DIMAGEFLAG_SANDING) != 0)
 	{
-		FixPixelsOnAlphaEdgeForBlending(theImage);
-		//((MemoryImage*)theImage)->mD3DFlags &= ~D3DIMAGEFLAG_SANDING;
-		SetBit((unsigned int&)aImage->mD3DFlags, D3DIMAGEFLAG_SANDING, false);  // 清除标记
+		FixPixelsOnAlphaEdgeForBlending(theImage, 1);
+		aImage->mD3DFlags &= ~(DWORD)D3DIMAGEFLAG_SANDING;
 	}
 }
 
@@ -805,7 +815,7 @@ ulong AverageNearByPixels(MemoryImage* theImage, ulong* thePixel, int x, int y)
 }
 
 //0x512C60
-void FixPixelsOnAlphaEdgeForBlending(Image* theImage)
+void FixPixelsOnAlphaEdgeForBlending(Image* theImage, int theReason)
 {
 	MemoryImage* aImage = (MemoryImage*)theImage;
 	if (!aImage || !theImage || aImage && aImage->mBits == nullptr)
@@ -817,6 +827,9 @@ void FixPixelsOnAlphaEdgeForBlending(Image* theImage)
 
 	PerfTimer aTimer;
 	aTimer.Start();
+#ifdef __ANDROID__
+	Uint64 aPerfSandingStart = SDL_GetPerformanceCounter();
+#endif
 
 	ulong* aBitsPtr = aImage->mBits;
 	for (int y = 0; y < theImage->mHeight; y++)
@@ -832,6 +845,15 @@ void FixPixelsOnAlphaEdgeForBlending(Image* theImage)
 		}
 	}
 	aImage->mBitsChangedCount++;
+
+#ifdef __ANDROID__
+	{
+		double aSandingMs = (double)(SDL_GetPerformanceCounter() - aPerfSandingStart) * 1000.0 /
+			(double)SDL_GetPerformanceFrequency();
+		AndroidDebug::PerfAddSanding(aSandingMs, (long long)theImage->mWidth * (long long)theImage->mHeight,
+			theImage->mWidth, theImage->mHeight, theImage->mFilePath.c_str(), theReason);
+	}
+#endif
 
 	int aDuration = max(aTimer.GetDuration(), 0);
 	if (aDuration > 20)

@@ -149,7 +149,7 @@ MemoryImage* FilterEffectCreateImage(Image* theImage, FilterEffect theFilterEffe
 
 	Graphics aMemoryGraphics(aImage);
 	aMemoryGraphics.DrawImage(theImage, 0, 0);
-	FixPixelsOnAlphaEdgeForBlending(aImage);
+	FixPixelsOnAlphaEdgeForBlending(aImage, 3);
 	
 	switch (theFilterEffect)
 	{

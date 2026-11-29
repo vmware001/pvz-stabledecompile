@@ -1,6 +1,11 @@
 #include <time.h>
 #include "ZenGarden.h"
 #include "BoardInclude.h"
+
+#ifdef __ANDROID__
+#include <SDL3/SDL.h>
+#include "../SexyAppFramework/platform/android/AndroidDebug.h"
+#endif
 #include "System/Music.h"
 #include "System/SaveGame.h"
 #include "Widget/LawnDialog.h"
@@ -6749,6 +6754,19 @@ void Board::UpdateGame()
 //0x415D40
 void Board::Update()
 {
+#ifdef __ANDROID__
+	// 关卡逻辑更新耗时(每秒汇总到 logcat 的 PVZPERF 行).
+	struct PerfBoardUpdateScope
+	{
+		Uint64 mStart = SDL_GetPerformanceCounter();
+		~PerfBoardUpdateScope()
+		{
+			double aMs = (double)(SDL_GetPerformanceCounter() - mStart) * 1000.0 /
+				(double)SDL_GetPerformanceFrequency();
+			AndroidDebug::PerfAddBoardUpdate(aMs);
+		}
+	} aPerfBoardUpdateScope;
+#endif
 	TodHesitationBracket aHesitation("Board::Update");
 
 	Widget::Update();
@@ -9681,6 +9699,19 @@ void Board::DrawUITop(Graphics* g)
 //0x41ACF0
 void Board::Draw(Graphics* g)
 {
+#ifdef __ANDROID__
+	// 关卡绘制耗时(每秒汇总到 logcat 的 PVZPERF 行).
+	struct PerfBoardDrawScope
+	{
+		Uint64 mStart = SDL_GetPerformanceCounter();
+		~PerfBoardDrawScope()
+		{
+			double aMs = (double)(SDL_GetPerformanceCounter() - mStart) * 1000.0 /
+				(double)SDL_GetPerformanceFrequency();
+			AndroidDebug::PerfAddBoardDraw(aMs);
+		}
+	} aPerfBoardDrawScope;
+#endif
 	if (mApp->GetDialog(Dialogs::DIALOG_STORE) || mApp->GetDialog(Dialogs::DIALOG_ALMANAC))
 		return;
 	g->PushState();
