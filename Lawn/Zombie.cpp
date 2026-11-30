@@ -3253,8 +3253,15 @@ static bool IZombiePoolNightDancerTeamInRow(Zombie* theLeader, int theRow)
 
 // 某个缺失/垂死伴舞的槽位是否会按原版规则补到指定行。
 // 大蒜空行随后出现待补召唤时也必须恢复等待, 不能在补召唤延迟期间提前离场。
+static bool IZombiePoolNightDancerTeamFull(Zombie* theLeader);
+
 static bool IZombiePoolNightDancerWillSummonInRow(Zombie* theLeader, int theRow)
 {
+    // 队伍已满(本行可用槽位都用完)时不会再有补召唤, 不能把它算作"还会来人",
+    // 否则舞王会以为还有伴舞要来而一直停在左侧.
+    if (IZombiePoolNightDancerTeamFull(theLeader))
+        return false;
+
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
@@ -3279,6 +3286,39 @@ static bool IZombiePoolNightDancerWillSummonInRow(Zombie* theLeader, int theRow)
         return true;
     }
     return false;
+}
+
+// 泳池黑夜: 舞王当前行理论上能有多少个伴舞。
+// 相邻行是水路/越界时, 那个槽位永远召唤不出来(SummonBackupDancer 会被 RowCanHaveZombieType 拒绝),
+// 所以可用数量 = 同行前后两个 + 可用的相邻行; 泳池陆地行通常是 3(一侧是水路)而不是 4.
+static int IZombiePoolNightDancerSlotCapacity(Zombie* theLeader)
+{
+    int aCapacity = 2;
+    if (theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow - 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave))
+        aCapacity++;
+    if (theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow + 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave))
+        aCapacity++;
+    return aCapacity;
+}
+
+// 泳池黑夜: 当前还活着的伴舞数量(召唤中未死亡的也算).
+static int IZombiePoolNightDancerAliveBackupCount(Zombie* theLeader)
+{
+    int aCount = 0;
+    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+    {
+        Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
+        if (aBackup != nullptr && !aBackup->IsDeadOrDying())
+            aCount++;
+    }
+    return aCount;
+}
+
+// 泳池黑夜: 队伍已经达到本行可用槽位上限。
+// 大蒜换行后槽位映射会变(原来读作水路的相邻行可能变成陆地行), 不加这条会多补出第 4 只伴舞。
+static bool IZombiePoolNightDancerTeamFull(Zombie* theLeader)
+{
+    return IZombiePoolNightDancerAliveBackupCount(theLeader) >= IZombiePoolNightDancerSlotCapacity(theLeader);
 }
 
 //0x528760
@@ -3329,11 +3369,19 @@ void Zombie::SummonBackupDancers()
     if (!mHasHead)
         return;
 
+    // 泳池黑夜: 只补到本行实际可用的槽位数, 避免大蒜换行后槽位映射变化多出第 4 只伴舞.
+    bool aIsPoolNight = mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT;
+    int aCapacity = aIsPoolNight ? IZombiePoolNightDancerSlotCapacity(this) : NUM_BACKUP_DANCERS;
+    int aExisting = aIsPoolNight ? IZombiePoolNightDancerAliveBackupCount(this) : 0;
+
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aZombie = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
         if (aZombie == nullptr || aZombie && aZombie->IsDeadOrDying())
         {
+            if (aIsPoolNight && aExisting >= aCapacity)
+                break;
+
             int aRow, aPosX;
             switch (i)
             {
@@ -3345,6 +3393,8 @@ void Zombie::SummonBackupDancers()
             }
 
             mFollowerZombieID[i] = SummonBackupDancer(aRow, aPosX);
+            if (aIsPoolNight && mFollowerZombieID[i] != ZombieID::ZOMBIEID_NULL)
+                aExisting++;
         }
     }
 }
@@ -3352,6 +3402,10 @@ void Zombie::SummonBackupDancers()
 //0x528A50
 bool Zombie::NeedsMoreBackupDancers()
 {
+    // 泳池黑夜: 队伍已满(本行可用槽位都占满)时不再补召唤, 否则大蒜换行后会多出第 4 只.
+    if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && IZombiePoolNightDancerTeamFull(this))
+        return false;
+
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aZombie = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
