@@ -3,11 +3,13 @@ package io.github.vmware001.pvzgodyt;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,6 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import java.io.File;
 import java.util.Locale;
 
 /**
@@ -48,6 +51,20 @@ public class DeployActivity extends Activity {
     private volatile boolean[] mCancelFlag;
     private final Handler mHandler = new Handler(Looper.getMainLooper());
 
+    // ---- self-update (see AndroidUpdater.java / UpdateFileProvider.java) ----
+    private boolean mUpdateCheckStarted;
+    private boolean mGameLaunched;
+    private AlertDialog mCheckDialog;
+    private AlertDialog mUpdateDialog;
+    private AlertDialog mDownloadDialog;
+    private ProgressBar mDownloadBar;
+    private TextView mDownloadStatus;
+    private volatile boolean mDownloading;
+    private volatile boolean[] mDownloadCancel;
+    private AndroidUpdater.UpdateInfo mUpdateInfo;
+    private File mPendingInstallApk;
+    private boolean mWaitingForInstaller;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -55,7 +72,7 @@ public class DeployActivity extends Activity {
 
         if (AssetDeployer.isReady(this)) {
             Log.i(TAG, "game data already deployed, starting game");
-            launchGame();
+            startUpdateCheckThenLaunch();
             return;
         }
 
@@ -155,7 +172,7 @@ public class DeployActivity extends Activity {
                     public void run() {
                         mDeploying = false;
                         if (aError == null) {
-                            launchGame();
+                            startUpdateCheckThenLaunch();
                         } else if ("cancelled".equals(aError)) {
                             finish();
                         } else if (!mStallReported) {
@@ -214,6 +231,305 @@ public class DeployActivity extends Activity {
                 .setNegativeButton("Exit", (theDialog, theWhich) -> finish())
                 .setCancelable(false)
                 .show();
+    }
+
+    // ------------------------------------------------------------------
+    // self-update: check -> download -> install (never blocks the game)
+    // ------------------------------------------------------------------
+
+    private void launchGameOnce() {
+        if (mGameLaunched) {
+            return;
+        }
+        mGameLaunched = true;
+        launchGame();
+    }
+
+    private void dismissQuietly(AlertDialog theDialog) {
+        if (theDialog != null) {
+            try {
+                theDialog.dismiss();
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    /**
+     * Runs the update check once per launch on a background thread, then either
+     * shows the Chinese update dialog or continues into the game.  Any failure
+     * (offline, 404, parse error) silently goes straight to the game.
+     */
+    private void startUpdateCheckThenLaunch() {
+        if (mUpdateCheckStarted) {
+            launchGameOnce();
+            return;
+        }
+        mUpdateCheckStarted = true;
+        Log.i(TAG, "update check: starting");
+        try {
+            mCheckDialog = new AlertDialog.Builder(this)
+                    .setTitle("检查更新")
+                    .setMessage("正在检查游戏更新…")
+                    .setNegativeButton("跳过", (theDialog, theWhich) -> {
+                        dismissQuietly(mCheckDialog);
+                        mCheckDialog = null;
+                        launchGameOnce();
+                    })
+                    .setCancelable(false)
+                    .show();
+        } catch (RuntimeException anError) {
+            Log.w(TAG, "update check: cannot show dialog: " + anError);
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final AndroidUpdater.CheckResult aResult =
+                        AndroidUpdater.check(DeployActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        dismissQuietly(mCheckDialog);
+                        mCheckDialog = null;
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (aResult != null && aResult.hasUpdate()) {
+                            showUpdateDialog(aResult);
+                        } else {
+                            launchGameOnce();
+                        }
+                    }
+                });
+            }
+        }, "pvz-update-check").start();
+    }
+
+    private void showUpdateDialog(final AndroidUpdater.CheckResult theResult) {
+        final AndroidUpdater.UpdateInfo aInfo = theResult.update;
+        if (aInfo == null) {
+            launchGameOnce();
+            return;
+        }
+        mUpdateInfo = aInfo;
+        String aMessage = String.format(java.util.Locale.US,
+                "当前版本：v%s（%d）\n最新版本：v%s（%d）\n\n是否现在更新？",
+                theResult.currentVersionName, theResult.currentVersionCode,
+                aInfo.versionName, aInfo.versionCode);
+        dismissQuietly(mUpdateDialog);
+        mUpdateDialog = new AlertDialog.Builder(this)
+                .setTitle("发现新版本 v" + aInfo.versionName)
+                .setMessage(aMessage)
+                .setPositiveButton("立即更新", (theDialog, theWhich) -> {
+                    dismissQuietly(mUpdateDialog);
+                    mUpdateDialog = null;
+                    startUpdateDownload(aInfo);
+                })
+                .setNegativeButton("稍后", (theDialog, theWhich) -> {
+                    dismissQuietly(mUpdateDialog);
+                    mUpdateDialog = null;
+                    launchGameOnce();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private void startUpdateDownload(final AndroidUpdater.UpdateInfo theInfo) {
+        mUpdateInfo = theInfo;
+        if (mDownloading) {
+            return;
+        }
+        LinearLayout aBox = new LinearLayout(this);
+        aBox.setOrientation(LinearLayout.VERTICAL);
+        int aPad = dp(20);
+        aBox.setPadding(aPad, aPad, aPad, aPad);
+
+        mDownloadStatus = new TextView(this);
+        mDownloadStatus.setText("正在连接下载服务器…");
+        mDownloadStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        aBox.addView(mDownloadStatus);
+
+        mDownloadBar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        mDownloadBar.setMax(1000);
+        LinearLayout.LayoutParams aBarParams =
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
+        aBarParams.setMargins(0, dp(14), 0, 0);
+        aBox.addView(mDownloadBar, aBarParams);
+
+        final boolean[] aCancel = new boolean[]{false};
+        mDownloadCancel = aCancel;
+        mDownloading = true;
+        dismissQuietly(mDownloadDialog);
+        mDownloadDialog = new AlertDialog.Builder(this)
+                .setTitle("正在下载更新")
+                .setView(aBox)
+                .setNegativeButton("取消", (theDialog, theWhich) -> {
+                    aCancel[0] = true;
+                    dismissQuietly(mDownloadDialog);
+                    mDownloadDialog = null;
+                    launchGameOnce();
+                })
+                .setCancelable(false)
+                .show();
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File aFile = null;
+                String aError = null;
+                try {
+                    aFile = AndroidUpdater.download(DeployActivity.this, theInfo,
+                            new AndroidUpdater.DownloadListener() {
+                                @Override
+                                public void onProgress(final long done, final long total) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            updateDownloadProgress(done, total);
+                                        }
+                                    });
+                                }
+                            }, aCancel);
+                } catch (Exception anException) {
+                    aError = anException.toString();
+                }
+                final File aDownloadedFile = aFile;
+                final String aFinalError = aError;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        mDownloading = false;
+                        dismissQuietly(mDownloadDialog);
+                        mDownloadDialog = null;
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        if (aDownloadedFile != null) {
+                            installUpdateApk(aDownloadedFile);
+                        } else if (aCancel[0] || "java.io.IOException: cancelled".equals(aFinalError)) {
+                            launchGameOnce();
+                        } else {
+                            showDownloadFailed(theInfo, aFinalError);
+                        }
+                    }
+                });
+            }
+        }, "pvz-update-download").start();
+    }
+
+    private void updateDownloadProgress(long done, long total) {
+        if (mDownloadStatus == null || mDownloadBar == null) {
+            return;
+        }
+        if (total > 0) {
+            int aPermille = (int) Math.min(1000L, done * 1000L / total);
+            mDownloadBar.setProgress(aPermille);
+            mDownloadStatus.setText(String.format(java.util.Locale.US,
+                    "已下载 %d%%（%.1f / %.1f MB）", aPermille / 10,
+                    done / 1048576.0, total / 1048576.0));
+        } else {
+            mDownloadStatus.setText(String.format(java.util.Locale.US,
+                    "已下载 %.1f MB", done / 1048576.0));
+        }
+    }
+
+    private void showDownloadFailed(final AndroidUpdater.UpdateInfo theInfo, String theError) {
+        new AlertDialog.Builder(this)
+                .setTitle("下载更新失败")
+                .setMessage("无法下载新版本：" + theError + "\n\n可以重试，或先继续当前版本的游戏。")
+                .setPositiveButton("重试", (theDialog, theWhich) -> startUpdateDownload(theInfo))
+                .setNegativeButton("稍后", (theDialog, theWhich) -> launchGameOnce())
+                .setCancelable(false)
+                .show();
+    }
+
+    private void installUpdateApk(File theApk) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !getPackageManager().canRequestPackageInstalls()) {
+            mPendingInstallApk = theApk;
+            new AlertDialog.Builder(this)
+                    .setTitle("需要安装权限")
+                    .setMessage("首次自动更新需要允许本应用安装未知应用：\n"
+                            + "设置 → 应用 → 特殊应用权限 → 安装未知应用 → 本游戏 → 允许。\n\n"
+                            + "打开设置并允许后返回即可继续安装。")
+                    .setPositiveButton("打开设置", (theDialog, theWhich) -> {
+                        theDialog.dismiss();
+                        openUnknownSourcesSettings();
+                    })
+                    .setNegativeButton("稍后", (theDialog, theWhich) -> {
+                        theDialog.dismiss();
+                        launchGameOnce();
+                    })
+                    .setCancelable(false)
+                    .show();
+            return;
+        }
+        launchInstaller(theApk);
+    }
+
+    private void openUnknownSourcesSettings() {
+        try {
+            Intent aIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(aIntent);
+        } catch (RuntimeException anError) {
+            Log.w(TAG, "cannot open unknown-sources settings: " + anError);
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+            } catch (RuntimeException anError2) {
+                Log.w(TAG, "cannot open generic settings: " + anError2);
+                launchGameOnce();
+            }
+        }
+    }
+
+    private void launchInstaller(File theApk) {
+        try {
+            Uri aUri = UpdateFileProvider.uriFor(this, theApk);
+            Intent aIntent = new Intent(Intent.ACTION_VIEW);
+            aIntent.setDataAndType(aUri, "application/vnd.android.package-archive");
+            aIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            mWaitingForInstaller = true;
+            startActivity(aIntent);
+            Log.i(TAG, "update install: package installer launched for " + theApk);
+        } catch (RuntimeException anError) {
+            mWaitingForInstaller = false;
+            Log.w(TAG, "update install: cannot launch installer: " + anError);
+            new AlertDialog.Builder(this)
+                    .setTitle("无法启动安装器")
+                    .setMessage("系统安装器没有打开（" + anError
+                            + "）。\n\n可以稍后重试，或先继续当前版本的游戏。")
+                    .setPositiveButton("重试", (theDialog, theWhich) ->
+                            installUpdateApk(theApk))
+                    .setNegativeButton("稍后", (theDialog, theWhich) -> launchGameOnce())
+                    .setCancelable(false)
+                    .show();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (mWaitingForInstaller) {
+            // Returned from the package installer without the app being
+            // replaced (install cancelled or failed): continue into the game.
+            mWaitingForInstaller = false;
+            Log.i(TAG, "update install: back from installer, starting game");
+            mHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    launchGameOnce();
+                }
+            }, 300);
+            return;
+        }
+        if (mPendingInstallApk != null
+                && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O
+                    || getPackageManager().canRequestPackageInstalls())) {
+            File aApk = mPendingInstallApk;
+            mPendingInstallApk = null;
+            launchInstaller(aApk);
+        }
     }
 
     private void launchGame() {
