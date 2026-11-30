@@ -4823,22 +4823,29 @@ static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
     return false;
 }
 
-// 补助: 所有伴舞(全部 4 个)都活着且都在舞王当前所在的行.
-// 这种情况说明队伍已经被大蒜全部换到同一条路, 等剩下的脑子无意义 -> 舞王直接走出地图, 不再在边缘等.
-// 伴舞阵亡/换了不在舞王行 -> 保持原有的"等待"(避免漏掉脑子).
+// 补助: 已召唤且存活的伴舞都在舞王当前所在的行.
+// 注意: 水路或某些模式下相邻可用的行只有一条, 伴舞可能只有 3 个(不是固定 4 个).
+// 所以只统计"非 NULL 的 follower ID"(实际召唤出来的伴舞); ZOMBIEID_NULL 表示那条行没有伴舞(或已死亡等待重新召唤).
+// 如果有伴舞换行/偏离舞王的行 -> 返回 false(保持原有的"等待"), 避免提前走人漏掉脑子.
 static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeader)
 {
     if (theLeader == nullptr)
         return false;
 
+    int aExistingCount = 0;
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
+        if (theLeader->mFollowerZombieID[i] == ZombieID::ZOMBIEID_NULL)
+            continue;
+
         Zombie* aDancer = theBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
         if (aDancer == nullptr || aDancer->IsDeadOrDying() || aDancer->mRow != theLeader->mRow)
             return false;
+
+        aExistingCount++;
     }
 
-    return true;
+    return aExistingCount > 0;
 }
 
 //0x52AA40
