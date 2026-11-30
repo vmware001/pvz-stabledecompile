@@ -4848,6 +4848,55 @@ static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeade
     return aExistingCount > 0;
 }
 
+// 【诊断】舞王在 IZE 边缘等待时输出状态, 方便定位卡住的原因.
+// 写到 %%TEMP%%\pvz_dancer_diag.txt, 每 ~2 秒一条, 文件不大.
+static void IZombieDumpDancerDiag(Board* theBoard, Zombie* theDancer)
+{
+    static int sDumpCounter = 0;
+    sDumpCounter++;
+    if (sDumpCounter % 120 != 0)
+        return;
+
+    char aPath[512];
+    const char* aTemp = getenv("TEMP");
+    if (aTemp == nullptr || aTemp[0] == 0)
+        aTemp = ".";
+    snprintf(aPath, sizeof(aPath), "%s\\pvz_dancer_diag.txt", aTemp);
+
+    FILE* aFile = fopen(aPath, "a");
+    if (aFile == nullptr)
+        return;
+
+    int aGameMode = theBoard->mApp != nullptr ? (int)theBoard->mApp->mGameMode : -1;
+    fprintf(aFile, "---- dancer(row=%d pos=%.1f phase=%d) mode=%d time=%u\n",
+        theDancer->mRow, theDancer->mPosX, (int)theDancer->mZombiePhase, aGameMode, (unsigned)SDL_GetTicks());
+
+    for (int aRow = theDancer->mRow - 1; aRow <= theDancer->mRow + 1; aRow++)
+    {
+        if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y)
+            continue;
+        GridItem* aBrain = theBoard->GetGridItemAt(GRIDITEM_IZOMBIE_BRAIN, 0, aRow);
+        fprintf(aFile, "  brain row %d: %s state=%d pool=%d\n", aRow,
+            aBrain != nullptr ? "yes" : "no",
+            aBrain != nullptr ? (int)aBrain->mGridItemState : -1,
+            theBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL ? 1 : 0);
+    }
+
+    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+    {
+        ZombieID aID = theDancer->mFollowerZombieID[i];
+        Zombie* aBackup = theBoard->ZombieTryToGet(aID);
+        fprintf(aFile, "  follower[%d] id=%d exists=%d row=%d pos=%.1f phase=%d dead=%d\n",
+            i, (int)aID, aBackup != nullptr ? 1 : 0,
+            aBackup != nullptr ? aBackup->mRow : -999,
+            aBackup != nullptr ? aBackup->mPosX : -999.0f,
+            aBackup != nullptr ? (int)aBackup->mZombiePhase : -1,
+            aBackup != nullptr ? (aBackup->IsDeadOrDying() ? 1 : 0) : -1);
+    }
+
+    fclose(aFile);
+}
+
 //0x52AA40
 void Zombie::UpdateZombieWalking()
 {
@@ -4984,6 +5033,7 @@ void Zombie::UpdateZombieWalking()
                         if (aNewPosX < aDancerStopX)
                         {
                             aNewPosX = aDancerStopX;
+                            IZombieDumpDancerDiag(mBoard, this);
                         }
                     }
                 }
