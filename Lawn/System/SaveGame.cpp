@@ -418,6 +418,12 @@ void SyncBoard(SaveGameContext& theContext, Board* theBoard)
 	theContext.SyncBytes(theBoard->mCursorObject, sizeof(CursorObject));
 	theContext.SyncBytes(theBoard->mCursorPreview, sizeof(CursorPreview));
 	theContext.SyncBytes(theBoard->mAdvice, sizeof(MessageWidget));
+	if (theContext.mReading)
+	{
+		// mApp 是运行时指针，不能采用存档里的旧值。即使后续校验失败、
+		// 不执行 FixBoardAfterLoad，KillBoard 析构 mAdvice 时也必须保持有效。
+		theBoard->mAdvice->mApp = theBoard->mApp;
+	}
 	theContext.SyncBytes(theBoard->mSeedBank, sizeof(SeedBank));
 	theContext.SyncBytes(theBoard->mChallenge, sizeof(Challenge));
 	theContext.SyncBytes(theBoard->mApp->mMusic, sizeof(Music));
