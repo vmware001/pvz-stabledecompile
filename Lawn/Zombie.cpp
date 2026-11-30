@@ -144,6 +144,7 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
     mSquishedCountdown = 0;
     mSquishedImage = nullptr;
     mPoolNightDrown = false;
+    mPoolNightDancerEmptyRows = 0;
     mPhaseCounter = 0;
     mHitUmbrella = false;
     mDroppedLoot = false;
@@ -3232,6 +3233,54 @@ void Zombie::UpdateZombieDigger()
     }
 }
 
+// 泳池黑夜: 当前舞王小队是否还有成员在这一行。
+// 只把"被大蒜换行清空"的行排除出边缘等待; 伴舞被击杀而空出的行仍按原规则等待补召唤。
+static bool IZombiePoolNightDancerTeamInRow(Zombie* theLeader, int theRow)
+{
+    if (theLeader == nullptr)
+        return false;
+    if (!theLeader->IsDeadOrDying() && theLeader->mRow == theRow)
+        return true;
+
+    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+    {
+        Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
+        if (aBackup != nullptr && !aBackup->IsDeadOrDying() && aBackup->mRow == theRow)
+            return true;
+    }
+    return false;
+}
+
+// 某个缺失/垂死伴舞的槽位是否会按原版规则补到指定行。
+// 大蒜空行随后出现待补召唤时也必须恢复等待, 不能在补召唤延迟期间提前离场。
+static bool IZombiePoolNightDancerWillSummonInRow(Zombie* theLeader, int theRow)
+{
+    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+    {
+        Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
+        if (aBackup != nullptr && !aBackup->IsDeadOrDying())
+            continue;
+
+        int aSummonRow = theLeader->mRow;
+        if (i == 0)
+            aSummonRow--;
+        else if (i == 1)
+            aSummonRow++;
+        if (aSummonRow != theRow)
+            continue;
+
+        if ((i == 0 || i == 1) &&
+            !theLeader->mBoard->RowCanHaveZombieType(aSummonRow, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave))
+            continue;
+        if (i == 2 && theLeader->mX < 100)
+            continue;
+        if (i == 3 && theLeader->mMindControlled && theLeader->mX > 700)
+            continue;
+        return true;
+    }
+    return false;
+}
+
 //0x528760
 ZombieID Zombie::SummonBackupDancer(int theRow, int thePosX)
 {
@@ -3252,6 +3301,11 @@ ZombieID Zombie::SummonBackupDancer(int theRow, int thePosX)
     aZombie->mZombiePhase = ZombiePhase::PHASE_DANCER_RISING;
     aZombie->mPhaseCounter = 150;
     aZombie->mRelatedZombieID = mBoard->ZombieGetID(this);
+    if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
+    {
+        // 这行已有新伴舞负责, 取消此前因大蒜清空而留下的跳过标记。
+        mPoolNightDancerEmptyRows &= ~(1U << theRow);
+    }
 
     aZombie->SetAnimRate(0.0f);
     aZombie->mMindControlled = mMindControlled;
@@ -4803,16 +4857,22 @@ void Zombie::UpdateLadder()
 
 // 本行或上下相邻行是否还有没被吃掉的脑子(IZE).
 // 舞王需要管这三行(否则会把上下两行的脑子漏掉); 伴舞不做任何脑子检测, 只跟着舞王.
-// 泳池黑夜: 水路行的脑子不归舞王管(水路那边由泳池规则处理), 这里跳过泳池行.
-static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
+// 泳池黑夜: 水路行的脑子不归舞王管。若某陆地行是被大蒜换行清空的,
+// 该行剩下的脑子不再把整队卡在左侧; 伴舞被击杀造成的空行没有这个标记, 仍然等待补召唤。
+static bool IZombieHasBrainNearRow(Board* theBoard, Zombie* theLeader)
 {
-    bool aSkipPoolRows = theBoard->mApp != nullptr &&
+    int aLeaderRow = theLeader->mRow;
+    bool aIsPoolNight = theBoard->mApp != nullptr &&
         theBoard->mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT;
-    for (int aRow = theRow - 1; aRow <= theRow + 1; aRow++)
+    for (int aRow = aLeaderRow - 1; aRow <= aLeaderRow + 1; aRow++)
     {
         if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y)
             continue;
-        if (aSkipPoolRows && theBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL)
+        if (aIsPoolNight && theBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL)
+            continue;
+        if (aIsPoolNight && (theLeader->mPoolNightDancerEmptyRows & (1U << aRow)) != 0 &&
+            !IZombiePoolNightDancerTeamInRow(theLeader, aRow) &&
+            !IZombiePoolNightDancerWillSummonInRow(theLeader, aRow))
             continue;
 
         GridItem* aBrain = theBoard->GetGridItemAt(GRIDITEM_IZOMBIE_BRAIN, 0, aRow);
@@ -4953,7 +5013,7 @@ void Zombie::UpdateZombieWalking()
                 const float DANCER_EXTRA_LEFT = 40.0f;
                 if (mZombieType == ZombieType::ZOMBIE_DANCER)
                 {
-                    if (IZombieHasBrainNearRow(mBoard, mRow))
+                    if (IZombieHasBrainNearRow(mBoard, this))
                     {
                         float aDancerStopX = 20.0f - DANCER_EXTRA_LEFT - mZombieAttackRect.mX;
                         if (aNewPosX < aDancerStopX)
@@ -4966,7 +5026,7 @@ void Zombie::UpdateZombieWalking()
                 {
                     Zombie* aLeader = mBoard->ZombieTryToGet(mRelatedZombieID);
                     if (aLeader != nullptr && !aLeader->IsDeadOrDying() &&
-                        IZombieHasBrainNearRow(mBoard, aLeader->mRow))
+                        IZombieHasBrainNearRow(mBoard, aLeader))
                     {
                         float aLeaderStopX = 20.0f - DANCER_EXTRA_LEFT - aLeader->mZombieAttackRect.mX;
                         if (aLeader->mPosX <= aLeaderStopX)
@@ -5798,6 +5858,7 @@ void Zombie::UpdateYuckyFace()
     if (mYuckyFaceCounter == 170)
     {
         StartWalkAnim(20);
+        int aOldRow = mRow;
 
         bool aCanGoUp = true;
         bool aCanGoDown = true;
@@ -5842,6 +5903,21 @@ void Zombie::UpdateYuckyFace()
         else
         {
             TOD_ASSERT();
+        }
+
+        if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && mRow != aOldRow &&
+            (mZombieType == ZombieType::ZOMBIE_DANCER || mZombieType == ZombieType::ZOMBIE_BACKUP_DANCER))
+        {
+            Zombie* aLeader = mZombieType == ZombieType::ZOMBIE_DANCER ? this : mBoard->ZombieTryToGet(mRelatedZombieID);
+            if (aLeader != nullptr)
+            {
+                // 记录真正因大蒜换行而清空的行; 换入/重新有成员的行恢复正常脑子检测。
+                aLeader->mPoolNightDancerEmptyRows &= ~(1U << mRow);
+                if (IZombiePoolNightDancerTeamInRow(aLeader, aOldRow))
+                    aLeader->mPoolNightDancerEmptyRows &= ~(1U << aOldRow);
+                else
+                    aLeader->mPoolNightDancerEmptyRows |= 1U << aOldRow;
+            }
         }
     }
 }

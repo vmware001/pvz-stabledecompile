@@ -193,6 +193,7 @@ public:
     int                             mSquishedCountdown;
     MemoryImage*                    mSquishedImage;         // 被压扁时的姿态快照(含朝向/防具, 已纵向压扁)
     bool                            mPoolNightDrown;        // 泳池黑夜: 由 Challenge 放置后从水面(高度0)被拖下水的僵尸, 由 Zombie 侧负责沉没与消失
+    unsigned int                    mPoolNightDancerEmptyRows; // 泳池黑夜舞王队伍: 仅记录因大蒜换行而清空的行(bitmask)
 
 public:
     Zombie();

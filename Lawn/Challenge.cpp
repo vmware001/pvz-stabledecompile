@@ -5210,7 +5210,12 @@ static SeedType IZombiePickAttackingPlantForChomper()
         SEED_CACTUS, SEED_STARFRUIT, SEED_CABBAGEPULT, SEED_KERNELPULT,
         SEED_FUMESHROOM, SEED_MELONPULT,
     };
-    return aCandidates[Rand((int)(sizeof(aCandidates) / sizeof(aCandidates[0])))];
+    SeedType aPicked = aCandidates[Rand((int)(sizeof(aCandidates) / sizeof(aCandidates[0])))];
+    // 黑夜屋顶进一步降低补满空格时的西瓜权重(1/11 -> 1/22), 其它模式不变。
+    if (gLawnApp != nullptr && gLawnApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT &&
+        aPicked == SEED_MELONPULT && Rand(2) == 0)
+        return SEED_CABBAGEPULT;
+    return aPicked;
 }
 
 static SeedType IZombiePickAttackingPlantForPuffshroom(bool* theUsed)
@@ -5226,8 +5231,13 @@ static SeedType IZombiePickAttackingPlantForPuffshroom(bool* theUsed)
     int aAvailableCount = 0;
     for (int i = 0; i < aCount; i++)
     {
-        if (!theUsed[aCandidates[i]])
-            aAvailable[aAvailableCount++] = aCandidates[i];
+        if (theUsed[aCandidates[i]])
+            continue;
+        // 黑夜屋顶的小喷菇替换有一半轮次不提供西瓜候选; 不妨碍"每种最多一次"规则。
+        if (gLawnApp != nullptr && gLawnApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT &&
+            aCandidates[i] == SEED_MELONPULT && Rand(2) == 0)
+            continue;
+        aAvailable[aAvailableCount++] = aCandidates[i];
     }
     if (aAvailableCount == 0)
         return SEED_NONE;
@@ -5336,8 +5346,8 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
 			{
 				// 黑夜屋顶输出主题: 不再生成火炬(生成源在后面火炬判定处已禁用), 射手替换规则:
-				// 双发射手: 先按原规则 30% 变成机枪(再统一转冰西瓜), 其余 1/3 玉米 / 1/3 西瓜 / 1/3 卷心菜
-				// 寒冰射手: 1/3 大喷菇 / 1/3 西瓜 / 1/3 卷心菜
+				// 双发射手: 先按原规则 30% 变成机枪(再统一转冰西瓜), 其余 4/12 玉米 / 1/12 西瓜 / 7/12 卷心菜
+				// 寒冰射手: 4/12 大喷菇 / 1/12 西瓜 / 7/12 卷心菜
 				// 机枪射手(含由双发变来的): 冰西瓜
 				if (aOldType == SEED_REPEATER && Rand(100) < 30)
 					aNewType = SEED_GATLINGPEA;
@@ -5348,15 +5358,15 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 				}
 				else if (aOldType == SEED_REPEATER)
 				{
-					// 西瓜投手少一点: 玉米 2/6, 西瓜 1/6, 卷心菜 3/6
-					int aRoll = Rand(6);
-					aNewType = aRoll < 2 ? SEED_KERNELPULT : (aRoll == 2 ? SEED_MELONPULT : SEED_CABBAGEPULT);
+					// 屋顶夜继续减少西瓜: 玉米 4/12, 西瓜 1/12, 卷心菜 7/12
+					int aRoll = Rand(12);
+					aNewType = aRoll < 4 ? SEED_KERNELPULT : (aRoll == 4 ? SEED_MELONPULT : SEED_CABBAGEPULT);
 				}
 				else if (aOldType == SEED_SNOWPEA)
 				{
-					// 西瓜投手少一点: 大喷菇 2/6, 西瓜 1/6, 卷心菜 3/6
-					int aRoll = Rand(6);
-					aNewType = aRoll < 2 ? SEED_FUMESHROOM : (aRoll == 2 ? SEED_MELONPULT : SEED_CABBAGEPULT);
+					// 屋顶夜继续减少西瓜: 大喷菇 4/12, 西瓜 1/12, 卷心菜 7/12
+					int aRoll = Rand(12);
+					aNewType = aRoll < 4 ? SEED_FUMESHROOM : (aRoll == 4 ? SEED_MELONPULT : SEED_CABBAGEPULT);
 				}
 			}
 			else if (aOldType == SEED_REPEATER && Rand(100) < 30)
@@ -5390,7 +5400,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			if (aOldType == SEED_PEASHOOTER || aOldType == SEED_CACTUS)
 				aNewType = SEED_CABBAGEPULT;
 			else if (aOldType == SEED_SNOWPEA || aOldType == SEED_REPEATER)
-				aNewType = Rand(100) < 50 ? SEED_MELONPULT : SEED_CABBAGEPULT;   // 西瓜投手少一点: 一半换卷心菜
+				aNewType = Rand(100) < 20 ? SEED_MELONPULT : SEED_CABBAGEPULT;   // 屋顶夜西瓜概率: 50% -> 20%
 			else if (aOldType == SEED_GATLINGPEA)
 				aNewType = SEED_WINTERMELON;
 			else if (aOldType == SEED_THREEPEATER)
@@ -5408,8 +5418,8 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 		{
 			if (aOldType == SEED_UMBRELLA && Rand(100) < 50)
 				aNewType = SEED_HYPNOSHROOM;
-			else if (aOldType == SEED_KERNELPULT && Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 25 : 50))
-				aNewType = SEED_MELONPULT;   // 屋顶夜西瓜投手少一点: 25% 而不是 50%
+			else if (aOldType == SEED_KERNELPULT && Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 50))
+				aNewType = SEED_MELONPULT;   // 屋顶夜西瓜概率: 25% -> 10%, 其它模式不变
 			else if (aOldType == SEED_WALLNUT && Rand(100) < 50)
 				aNewType = SEED_TALLNUT;
 		}
@@ -5417,8 +5427,9 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && mSurvivalStage >= 20)
 		{
-			if (aNewType == SEED_MELONPULT && Rand(100) < 20)
-				aNewType = SEED_WINTERMELON;
+			if (aNewType == SEED_MELONPULT &&
+				Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 20))
+				aNewType = SEED_WINTERMELON;   // 屋顶夜后期西瓜升级冰瓜概率也减半
 			else if (aOldType == SEED_SPIKEWEED && Rand(100) < 25)
 				aNewType = SEED_SPIKEROCK;
 		}
@@ -5684,7 +5695,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 				if (aFixType == SEED_PEASHOOTER || aFixType == SEED_CACTUS)
 					aFixNew = SEED_CABBAGEPULT;
 				else if (aFixType == SEED_SNOWPEA || aFixType == SEED_REPEATER)
-					aFixNew = SEED_MELONPULT;
+					aFixNew = Rand(100) < 20 ? SEED_MELONPULT : SEED_CABBAGEPULT;   // 与前面的屋顶夜 20% 规则一致
 				else if (aFixType == SEED_GATLINGPEA)
 					aFixNew = SEED_WINTERMELON;
 				else if (aFixType == SEED_THREEPEATER)
