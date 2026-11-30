@@ -2001,11 +2001,17 @@ LPSTR GetCommandLineA(void)
         {
             aExtra += " ";
             aExtra += aArgs;
+            // One-shot: never let a debug launch leak into the next normal start.
+            remove("pvz_args_intent.txt");
         }
         if (ReadArgsFile("pvz_args.txt", aArgs))
         {
             aExtra += " ";
             aExtra += aArgs;
+            // One-shot as well: adb push of files/pvz_args.txt is a *next launch*
+            // debug switch.  Leaving it around made every later icon launch jump
+            // straight into IZE Enhanced instead of the main menu.
+            remove("pvz_args.txt");
         }
         if (!aExtra.empty() && strlen(sCommandLine) + aExtra.size() < sizeof(sCommandLine) - 1)
         {

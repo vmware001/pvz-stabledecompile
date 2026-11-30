@@ -73,6 +73,18 @@ int main(int argc, char** argv)
     PVZ_LOGI("SDL %d.%d.%d", SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
     PVZ_LOGI("sizeof(void*)=%d", (int)sizeof(void*));
 
+    // PvZ is a landscape-only game.  Without this hint SDL's Android window
+    // creation calls setRequestedOrientation(FULL_USER) (it treats the window
+    // as resizable), which follows the device/user rotation lock: on a phone
+    // held upright with auto-rotate on, the game opened in PORTRAIT and was
+    // squeezed between huge top/bottom black bars.  Asking for both landscape
+    // directions makes SDL request USER_LANDSCAPE instead, so the activity
+    // switches to landscape on its own (no adb/system settings involved) and
+    // the launcher rotates back to portrait after the game exits.
+    // Must be set before SDL_Init/SDL_CreateWindow reads it (AndroidEntry runs
+    // before LawnApp::Init(), which creates the window in MakeWindow()).
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+
     const char* aDataDir = FindGameDataDir();
     if (aDataDir == nullptr)
     {

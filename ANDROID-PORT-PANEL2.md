@@ -160,6 +160,37 @@ gPvzToolkitBridge.flags |= TK_CHEAT_AUTO_COLLECT;
 
 ---
 
+## 3.1 启动即横屏 / 退出回竖屏（2026-11-30）
+
+- **现象**：把模拟器系统旋转恢复成自动（竖屏桌面）后，从桌面图标启动游戏变成**竖屏**——画面挤在竖屏中间，
+  上下两条大黑边。此前是靠 `adb shell settings put system user_rotation 1` 强制整机横屏来"解决"的，不能这么用。
+- **根因**：SDL3 创建 Android 窗口时调用 `SDLActivity.setOrientationBis(w, h, resizable, hint)`；
+  `resizable=true` 且没有方向 hint 时它请求 **FULL_USER**（跟随用户旋转），把 Activity 清单里的
+  `android:screenOrientation` 覆盖掉。自动旋转 + 竖持设备 → 系统给竖屏。
+- **修复**（不依赖任何系统设置）：
+  - `SexyAppFramework/platform/android/AndroidEntry.cpp`：`main()` 最开头（SDL 建窗口之前）
+    `SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight")` → SDL 请求
+    **USER_LANDSCAPE(11)**，Activity 自己转横屏；
+  - `android/app/src/main/AndroidManifest.xml`：两个 Activity 的 `android:screenOrientation`
+    由 `userLandscape` 改成 **`sensorLandscape`**（双保险，真机也适用）。
+- **实测**（MuMu，先 `accelerometer_rotation=1`、`user_rotation=0`，即竖屏桌面，全程不改系统旋转）：
+  - 桌面竖屏 → 从图标启动 → 游戏 **1920x1080 横屏满屏**：`android-port\out\orient_game_title.png`；
+  - 日志 `setOrientation() requestedOrientation=11 ... hint=LandscapeLeft LandscapeRight`；
+  - 进 IZE 关卡后 `PVZPERF fps=94–99 / 10ms`，触摸选卡→草坪放置正常：`orient_game_level.png`、`orient_touch_place.png`；
+  - 退出游戏（force-stop）后桌面**自动回竖屏**且方向正确：`orient_desktop_after.png`（1080x1920）。
+- 真机走同一逻辑（系统设置无关）；MuMu 上表现为游戏窗口从竖屏窗口切成横屏窗口，退出后切回。
+
+### 3.1.1 调试参数一次性，启动不再自动进 IZE（2026-11-30）
+
+- **现象**：从桌面图标启动游戏会**直接进入 IZE Enhanced**，看不到主界面。
+- **根因**：调试脚本把 `--iz-enhanced` 写进持久文件 `files/pvz_args.txt`；游戏每次启动都读它，
+  所以后续每次正常启动都走测试入口。
+- **修复**：`SexyAppFramework/platform/android/PortableWin32.cpp` 的 `GetCommandLineA()` 读到
+  `pvz_args.txt` / `pvz_args_intent.txt` 后**立即删除**——参数变成一次性（`adb push` 只影响下一次启动；
+  `am start --es pvzargs ...` 仍按次生效），不会残留到用户正常启动。
+- **验证**：清理后普通启动日志为 `command line: PlantsVsZombies.exe` 并进入主界面（见 `orient_game_title.png`）；
+  带 `--iz-enhanced` 启动仍能进 IZE，且 `files/pvz_args.txt` 已被消费删除（`orient_game_level.png`）。
+
 ## 4. PC 修改器功能 → Android 面板对照表
 
 参考源码：`D:\data\code\pvz\pvztoolkit\src\window.cpp`（FLTK PC 修改器，只读参考）。
