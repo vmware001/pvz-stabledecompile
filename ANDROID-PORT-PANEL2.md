@@ -109,10 +109,34 @@ EndPixelRender:    SDL_SetRenderClipRect(NULL); ApplyGameViewport(...)   // 恢�
 ### 2.3 滚动
 
 - 内容区是 ImGui child window：**手指按住拖动 = 滚动**（ImGui 自身只有滚轮/滚动条，触摸没滚轮，
-  所以实现了 drag-to-scroll）；点击控件时不会触发拖动（`IsAnyItemActive()` 判定）；
+  所以实现了 drag-to-scroll）；
 - 滚动条加粗（`ScrollbarSize = 字号*0.92` ≈ 36px）可直接拖动；
 - **标题栏第二行右侧固定"上 / 下"两个按钮**，每次滚动画面的 55%，作为拖动不可靠时的兜底；
 - 滚动位置请求由 `gScrollRequestPx` 在 child 开始时消费，跨帧安全。
+
+#### 2.3.1 拖动/点击区分（2026-11-30 修：滑动面板会误触按钮/复选框）
+
+**问题**：手指上下滑动面板时，落在指尖下的按钮/复选框会被触发（ImGui 的按钮是"在控件内抬起即点击"，
+而当时复选框行用的是 `IsItemClicked()`，**按下那一刻就切换**，完全来不及判定滑动）。
+
+**实现**：`ToolkitOverlay.cpp` 的 `ProcessEvent()` 里维护手势状态机（窗口像素坐标）：
+
+| 状态 | 触发 | 行为 |
+|---|---|---|
+| `GESTURE_NONE` | 初始 / 抬起后 | 正常转发事件 |
+| `GESTURE_PENDING` | 左键按下（记录起点、是否在内容区内） | 事件照常转给 ImGui（保留按下视觉），不滚动 |
+| `GESTURE_SCROLL` | 移动距离 > **阈值**（12 逻辑像素 × 屏幕缩放；1440p 下 2.4x = 28.8px，1080p 下 1.8x = 21.6px） | ① 立即取消 ImGui 的按下状态：`AddMousePosEvent(-FLT_MAX,-FLT_MAX)` + `AddMouseButtonEvent(0,false)`（指针置无效再注入抬起，任何控件都不会收到"在控件内抬起"）；② 后续移动只累加滚动量（`gGestureScrollPx`，由 `BeginContentChild()` 下一帧 `SetScrollY` 应用）；③ 抬起事件吞掉，本次手势不再产生任何点击 |
+
+- 只有**按下点位于内容区**（`gContentRect` = child 的窗口像素矩形，每帧刷新）时才累加滚动；在标题栏/
+  页签/关闭按钮上起手的拖动只取消点击、不滚动内容。
+- 移动未超过阈值就抬起 = 正常点击，事件原样交给 ImGui（按钮/复选框/下拉照常工作）。
+- 复选框行 `TouchCheckRow()` 改用 `InvisibleButton()` 的**抬起返回**语义（原来是 `IsItemClicked()` 按下即触发）；
+  这样"按下→移动超过阈值→取消"这套判定才真正生效。
+- 面板隐藏时 `Frame()` 会清空手势/滚动状态（`ResetGestureState()`），`Toggle()/SetVisible()` 也会重置，
+  避免关闭面板时把手势带进游戏或残留滚动量。
+- 阈值取 12 逻辑像素（需求建议 10–14px）：正常手指点击抖动（<10px）仍算点击，轻微滑动超过 ~29px（1440p）
+  就开始滚动，不会出现"想点却滚动"。
+
 
 ---
 

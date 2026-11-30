@@ -546,6 +546,65 @@ namespace
 	bool gResetContentScroll = false;
 	int gLastTabShown = -1;
 
+	// ------------------------------------------------------------------
+	// Tap-versus-drag gesture state (touch and mouse).
+	//
+	// A finger press that moves more than kGestureDragThresholdLogical pixels
+	// is a scroll, not a click: the pending ImGui press is cancelled (mouse-up
+	// is injected while the virtual pointer is parked far away, so the widget
+	// under the finger never activates) and the rest of the gesture feeds the
+	// scroll offset.  A press that never leaves the threshold on release is a
+	// normal click and is forwarded to ImGui untouched.
+	//
+	// Without this, ImGui's default button behaviour fires "released inside"
+	// even after a long drag: swiping the panel toggled whatever checkbox the
+	// finger happened to stop on.
+	// ------------------------------------------------------------------
+	const float kGestureDragThresholdLogical = 12.0f;	// 10-14 px per design
+	enum GesturePhase
+	{
+		GESTURE_NONE = 0,		// no press in flight
+		GESTURE_PENDING,		// pressed, still inside the click threshold
+		GESTURE_SCROLL,			// drag confirmed; clicks are suppressed until release
+	};
+	GesturePhase gGesturePhase = GESTURE_NONE;
+	float gGestureStartX = 0.0f;		// window pixels
+	float gGestureStartY = 0.0f;
+	float gGestureLastY = 0.0f;
+	bool gGestureInContent = false;		// press started inside the scrollable content child
+	float gGestureScrollPx = 0.0f;		// pending scroll delta (pixels), applied by BeginContentChild()
+	// Content child rect in window pixels, refreshed every frame in BeginContentChild().
+	float gContentRect[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	bool gContentRectValid = false;
+
+	float GestureThresholdPx()
+	{
+		// 12 logical canvas pixels converted to window pixels (2.4x at 1440p).
+		float aScale = 1.0f;
+		if (gLayout.mValid && gLayout.mGameH > 0.0f)
+			aScale = gLayout.mGameH / 600.0f;
+		if (aScale < 1.0f)
+			aScale = 1.0f;
+		return kGestureDragThresholdLogical * aScale;
+	}
+
+	bool GesturePointInContent(float thePixelX, float thePixelY)
+	{
+		if (!gContentRectValid)
+			return false;
+		return thePixelX >= gContentRect[0] && thePixelX <= gContentRect[2] &&
+			thePixelY >= gContentRect[1] && thePixelY <= gContentRect[3];
+	}
+
+	// Drop any press/scroll state, e.g. when the panel is closed mid-gesture.
+	void ResetGestureState()
+	{
+		gGesturePhase = GESTURE_NONE;
+		gGestureInContent = false;
+		gGestureScrollPx = 0.0f;
+	}
+
+
 	// panel state
 	int		gCheatTab = 0;				// 0 资源 1 战场 2 阵型 3 卡槽 4 出怪 5 杂项
 	int		gSlotIndex = 0;
@@ -837,8 +896,13 @@ namespace
 		ImGui::PushID(theLabel);
 		const ImVec2 aPos = ImGui::GetCursorScreenPos();
 		const float aH = gLayout.mRowH;
-		ImGui::InvisibleButton("##row", ImVec2(theWidth, aH));
-		const bool aClicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+		// Release semantics, not IsItemClicked(): IsItemClicked() fires on the
+		// mouse-down frame, which toggled the row the moment a finger landed on it
+		// even if the same gesture then turned into a scroll drag.  InvisibleButton
+		// returns true on release-inside, and the gesture state machine cancels the
+		// press (mouse-up injected with an invalid pointer position) as soon as the
+		// finger moves past the drag threshold.
+		const bool aClicked = ImGui::InvisibleButton("##row", ImVec2(theWidth, aH));
 		const bool aHovered = ImGui::IsItemHovered();
 
 		ImDrawList* aDraw = ImGui::GetWindowDrawList();
@@ -1045,23 +1109,33 @@ namespace
 			gScrollRequestPx = 0.0f;
 		}
 
-		static bool sDragging = false;
-		static float sDragStartY = 0.0f;
-		static float sDragStartScroll = 0.0f;
-		ImGuiIO& aIO = ImGui::GetIO();
-		if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) && ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-			!ImGui::IsAnyItemActive())
+		// Drag-to-scroll delta accumulated by the gesture state machine in
+		// ProcessEvent() (finger/mouse drags over the content, past the click
+		// threshold).  ImGui's own mouse state intentionally does not drive this:
+		// the press is cancelled from ImGui's point of view once the drag starts.
+		if (gGestureScrollPx != 0.0f)
 		{
-			sDragging = true;
-			sDragStartY = aIO.MousePos.y;
-			sDragStartScroll = ImGui::GetScrollY();
+			float aTarget = ImGui::GetScrollY() + gGestureScrollPx;
+			const float aMax = ImGui::GetScrollMaxY();
+			if (aTarget < 0.0f)
+				aTarget = 0.0f;
+			if (aTarget > aMax)
+				aTarget = aMax;
+			ImGui::SetScrollY(aTarget);
+			gGestureScrollPx = 0.0f;
 		}
-		if (sDragging)
+
+		// Remember the content rect (window pixels) so ProcessEvent() can tell a
+		// press inside the scrollable area (drag = scroll) apart from a press on
+		// the header/tabs (drag = click suppression only, no scrolling).
 		{
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
-				sDragging = false;
-			else
-				ImGui::SetScrollY(sDragStartScroll - (aIO.MousePos.y - sDragStartY));
+			const ImVec2 aPos = ImGui::GetWindowPos();
+			const ImVec2 aSize = ImGui::GetWindowSize();
+			gContentRect[0] = aPos.x;
+			gContentRect[1] = aPos.y;
+			gContentRect[2] = aPos.x + aSize.x;
+			gContentRect[3] = aPos.y + aSize.y;
+			gContentRectValid = true;
 		}
 	}
 
@@ -2515,7 +2589,13 @@ namespace PvzToolkitOverlay
 		if (gVisible)
 			DrawMainWindow();
 		else
+		{
+			// Hidden: no content child exists this frame, so drop any leftover
+			// drag/scroll state instead of applying it after the panel reopens.
+			gContentRectValid = false;
+			ResetGestureState();
 			DrawLeftBand();
+		}
 
 		ImGui::Render();
 	}
@@ -2523,11 +2603,13 @@ namespace PvzToolkitOverlay
 	void Toggle()
 	{
 		gVisible = !gVisible;
+		ResetGestureState();
 	}
 
 	void SetVisible(bool theVisible)
 	{
 		gVisible = theVisible;
+		ResetGestureState();
 	}
 
 	bool IsVisible()
@@ -2592,7 +2674,73 @@ namespace PvzToolkitOverlay
 				break;
 			}
 		}
-		ImGui_ImplSDL3_ProcessEvent(&aEvent);
+		// Tap-versus-drag discrimination (see the gesture state machine above).
+		// Runs on the already converted window-pixel coordinates.
+		bool aForward = true;
+		if (gLayout.mValid && gLayout.mPixelSpace)
+		{
+			switch (aEvent.type)
+			{
+			case SDL_EVENT_MOUSE_BUTTON_DOWN:
+				if (aEvent.button.button == SDL_BUTTON_LEFT)
+				{
+					gGesturePhase = GESTURE_PENDING;
+					gGestureStartX = aEvent.button.x;
+					gGestureStartY = aEvent.button.y;
+					gGestureLastY = aEvent.button.y;
+					gGestureScrollPx = 0.0f;
+					// Only drags that started inside the scrollable content scroll it;
+					// drags over the header/tabs just cancel the click they started on.
+					gGestureInContent = gVisible && GesturePointInContent(aEvent.button.x, aEvent.button.y);
+				}
+				break;
+
+			case SDL_EVENT_MOUSE_MOTION:
+				if (gGesturePhase == GESTURE_PENDING)
+				{
+					const float aDx = aEvent.motion.x - gGestureStartX;
+					const float aDy = aEvent.motion.y - gGestureStartY;
+					const float aThreshold = GestureThresholdPx();
+					if (aDx * aDx + aDy * aDy > aThreshold * aThreshold)
+					{
+						gGesturePhase = GESTURE_SCROLL;
+						// The gesture is a drag, not a tap: cancel the pending ImGui
+						// press.  Park the virtual pointer outside every window and
+						// inject the release, otherwise ImGui still reports
+						// "released inside" and toggles the widget under the finger.
+						ImGuiIO& aIO = ImGui::GetIO();
+						aIO.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+						aIO.AddMouseButtonEvent(0, false);
+						gGestureLastY = aEvent.motion.y;
+						aForward = false;
+					}
+				}
+				else if (gGesturePhase == GESTURE_SCROLL)
+				{
+					// Finger moves up -> content scrolls down (positive scrollY).
+					if (gGestureInContent)
+						gGestureScrollPx += (gGestureLastY - aEvent.motion.y);
+					gGestureLastY = aEvent.motion.y;
+					aForward = false;
+				}
+				break;
+
+			case SDL_EVENT_MOUSE_BUTTON_UP:
+				if (aEvent.button.button == SDL_BUTTON_LEFT && gGesturePhase != GESTURE_NONE)
+				{
+					if (gGesturePhase == GESTURE_SCROLL)
+						aForward = false;	// the click was already cancelled when the drag began
+					gGesturePhase = GESTURE_NONE;
+					gGestureInContent = false;
+				}
+				break;
+
+			default:
+				break;
+			}
+		}
+		if (aForward)
+			ImGui_ImplSDL3_ProcessEvent(&aEvent);
 	}
 
 	void ApplyGameViewport(SDL_Renderer* theRenderer, int theLogicalWidth, int theLogicalHeight)
