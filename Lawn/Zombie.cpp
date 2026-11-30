@@ -3298,18 +3298,6 @@ void Zombie::SummonBackupDancers()
 //0x528A50
 bool Zombie::NeedsMoreBackupDancers()
 {
-    // 泳池黑夜: 已经召唤出一对伴舞就不再补召唤,
-    // 否则舞王吃大蒜换行后, 原来因水路/越界号空的槽位变成可召唤, 会多补出第 4 只伴舞.
-    if (mApp->IsIZombieLevel() && mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
-    {
-        for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
-        {
-            Zombie* aAliveBackup = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
-            if (aAliveBackup != nullptr && !aAliveBackup->IsDeadOrDying())
-                return false;
-        }
-    }
-
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aZombie = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
@@ -4835,117 +4823,6 @@ static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
     return false;
 }
 
-// 补助: 已召唤且存活的伴舞都在舞王当前所在的行.
-// 注意: 水路或某些模式下相邻可用的行只有一条, 伴舞可能只有 3 个(不是固定 4 个).
-// 所以只统计"非 NULL 的 follower ID"(实际召唤出来的伴舞); ZOMBIEID_NULL 表示那条行没有伴舞(或已死亡等待重新召唤).
-// 如果有伴舞换行/偏离舞王的行 -> 返回 false(保持原有的"等待"), 避免提前走人漏掉脑子.
-// 判断某个伴舞缺席后是否还会被 NeedsMoreBackupDancers 重新召唤出来:
-// 能重召 -> 继续等待; 不能重召(那行不能有伴舞/在边缘不再补召前面的) -> 当作已经不存在, 不阻拦舞王走出地图.
-static bool IZombieBackupCanBeResummoned(Zombie* theLeader, int theIndex)
-{
-    if (theLeader->mApp->IsIZombieLevel() && theLeader->mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
-    {
-        // 泳池黑夜只在一个伴舞都没有时才会重新召唤.
-        for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
-        {
-            Zombie* aZombie = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
-            if (aZombie != nullptr && !aZombie->IsDeadOrDying())
-                return false;
-        }
-        return true;
-    }
-
-    switch (theIndex)
-    {
-    case 0:
-        return theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow - 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave);
-    case 1:
-        return theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow + 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave);
-    case 2:
-        return theLeader->mPosX >= 100.0f;
-    case 3:
-        return !(theLeader->mMindControlled && theLeader->mPosX > 700.0f);
-    default:
-        return true;
-    }
-}
-
-static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeader)
-{
-    if (theLeader == nullptr)
-        return false;
-
-    int aExistingCount = 0;
-    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
-    {
-        Zombie* aDancer = theBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
-        bool aGone = (aDancer == nullptr || aDancer->IsDeadOrDying());
-
-        if (aGone)
-        {
-            if (IZombieBackupCanBeResummoned(theLeader, i))
-                return false;   // 会重新召唤出来, 继续等
-            continue;           // 已经走出地图/不再召唤 -> 不阻拦
-        }
-
-        if (aDancer->mRow != theLeader->mRow)
-            return false;
-
-        aExistingCount++;
-    }
-
-    return aExistingCount > 0;
-}
-
-// 【诊断】舞王在 IZE 边缘等待时输出状态, 方便定位卡住的原因.
-// 写到 %%TEMP%%\pvz_dancer_diag.txt, 每 ~2 秒一条, 文件不大.
-static void IZombieDumpDancerDiag(Board* theBoard, Zombie* theDancer)
-{
-    static int sDumpCounter = 0;
-    sDumpCounter++;
-    if (sDumpCounter % 120 != 0)
-        return;
-
-    char aPath[512];
-    const char* aTemp = getenv("TEMP");
-    if (aTemp == nullptr || aTemp[0] == 0)
-        aTemp = ".";
-    snprintf(aPath, sizeof(aPath), "%s\\pvz_dancer_diag.txt", aTemp);
-
-    FILE* aFile = fopen(aPath, "a");
-    if (aFile == nullptr)
-        return;
-
-    int aGameMode = theBoard->mApp != nullptr ? (int)theBoard->mApp->mGameMode : -1;
-    fprintf(aFile, "---- dancer(row=%d pos=%.1f phase=%d) mode=%d time=%u\n",
-        theDancer->mRow, theDancer->mPosX, (int)theDancer->mZombiePhase, aGameMode, (unsigned)SDL_GetTicks());
-
-    for (int aRow = theDancer->mRow - 1; aRow <= theDancer->mRow + 1; aRow++)
-    {
-        if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y)
-            continue;
-        GridItem* aBrain = theBoard->GetGridItemAt(GRIDITEM_IZOMBIE_BRAIN, 0, aRow);
-        fprintf(aFile, "  brain row %d: %s state=%d pool=%d\n", aRow,
-            aBrain != nullptr ? "yes" : "no",
-            aBrain != nullptr ? (int)aBrain->mGridItemState : -1,
-            theBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL ? 1 : 0);
-    }
-
-    for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
-    {
-        ZombieID aID = theDancer->mFollowerZombieID[i];
-        Zombie* aBackup = theBoard->ZombieTryToGet(aID);
-        fprintf(aFile, "  follower[%d] id=%d exists=%d row=%d pos=%.1f phase=%d dead=%d\n",
-            i, (int)aID, aBackup != nullptr ? 1 : 0,
-            aBackup != nullptr ? aBackup->mRow : -999,
-            aBackup != nullptr ? aBackup->mPosX : -999.0f,
-            aBackup != nullptr ? (int)aBackup->mZombiePhase : -1,
-            aBackup != nullptr ? (aBackup->IsDeadOrDying() ? 1 : 0) : -1);
-    }
-
-    fclose(aFile);
-}
-
 //0x52AA40
 void Zombie::UpdateZombieWalking()
 {
@@ -5076,13 +4953,12 @@ void Zombie::UpdateZombieWalking()
                 const float DANCER_EXTRA_LEFT = 40.0f;
                 if (mZombieType == ZombieType::ZOMBIE_DANCER)
                 {
-                    if (IZombieHasBrainNearRow(mBoard, mRow) && !IZombieAllBackupDancersInDancerRow(mBoard, this))
+                    if (IZombieHasBrainNearRow(mBoard, mRow))
                     {
                         float aDancerStopX = 20.0f - DANCER_EXTRA_LEFT - mZombieAttackRect.mX;
                         if (aNewPosX < aDancerStopX)
                         {
                             aNewPosX = aDancerStopX;
-                            IZombieDumpDancerDiag(mBoard, this);
                         }
                     }
                 }
@@ -5090,8 +4966,7 @@ void Zombie::UpdateZombieWalking()
                 {
                     Zombie* aLeader = mBoard->ZombieTryToGet(mRelatedZombieID);
                     if (aLeader != nullptr && !aLeader->IsDeadOrDying() &&
-                        IZombieHasBrainNearRow(mBoard, aLeader->mRow) &&
-                        !IZombieAllBackupDancersInDancerRow(mBoard, aLeader))
+                        IZombieHasBrainNearRow(mBoard, aLeader->mRow))
                     {
                         float aLeaderStopX = 20.0f - DANCER_EXTRA_LEFT - aLeader->mZombieAttackRect.mX;
                         if (aLeader->mPosX <= aLeaderStopX)
@@ -5968,7 +5843,6 @@ void Zombie::UpdateYuckyFace()
         {
             TOD_ASSERT();
         }
-
     }
 }
 
