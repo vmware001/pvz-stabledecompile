@@ -522,6 +522,25 @@ MemoryImage* ReanimatorCache::MakeBlankSDL3Image(int theWidth, int theHeight, fl
 		{
 			SDL_SetTextureBlendMode(aTexture, SDL_BLENDMODE_BLEND);
 			aImage->mD3DData = aTexture;
+			// TARGET textures are NOT guaranteed to be zero-initialised: on the
+			// Android GLES2 backend the allocation reuses driver memory that still
+			// contains a previously freed texture / framebuffer snapshot.  Cache
+			// images are drawn from their full texture rect, so any pixel the
+			// renderer below does not cover shows that stale memory as noise,
+			// stripes or fragments of the previous HUD/frame (the "HUD drawn
+			// twice / ghost cards" bug seen after relaunching the game).
+			// Clear once right after creation so untouched pixels stay transparent.
+			{
+				SDL_Texture* aOldTarget = SDL_GetRenderTarget(LawnApp::mSDLRenderer);
+				SDL_SetRenderTarget(LawnApp::mSDLRenderer, aTexture);
+				SDL_SetRenderViewport(LawnApp::mSDLRenderer, nullptr);
+				SDL_SetRenderScale(LawnApp::mSDLRenderer, 1.0f, 1.0f);
+				SDL_SetRenderDrawBlendMode(LawnApp::mSDLRenderer, SDL_BLENDMODE_NONE);
+				SDL_SetRenderDrawColor(LawnApp::mSDLRenderer, 0, 0, 0, 0);
+				SDL_RenderClear(LawnApp::mSDLRenderer);
+				SDL_SetRenderDrawBlendMode(LawnApp::mSDLRenderer, SDL_BLENDMODE_BLEND);
+				SDL_SetRenderTarget(LawnApp::mSDLRenderer, aOldTarget);
+			}
 			if (aAttempt > 0)
 				CacheDiag::Log("[tex] created at reduced scale logical=%dx%d tex=%dx%d scale=%.3f (display=%.3f, max_tex=%d)",
 					theWidth, theHeight, aTexW, aTexH, aTryScale, ReanimatorCacheGetDisplayScale(), aMaxTextureSize);

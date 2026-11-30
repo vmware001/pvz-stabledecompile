@@ -2621,6 +2621,17 @@ namespace PvzToolkitOverlay
 		// with SDL_SetRenderScale(s) a viewport of (x,y,w,h) ends up at
 		// (x*s, y*s, w*s, h*s) in window pixels.  Pass the logical viewport so
 		// the game lands exactly at the right-aligned pixel rect.
+		//
+		// Defensive reset: the game renders reanimation/font caches through
+		// SDL_SetRenderTarget(TEXTURE) and restores NULL afterwards.  If any of
+		// those paths ever leaves a target bound (early return, cache error,
+		// future code), the next frame's clear/draw would silently go into that
+		// texture: the window then keeps stale pixels and the texture can later
+		// be blitted as a HUD/card image, which shows up as doubled/ghosted HUD
+		// and glitched cards.  Starting every game frame on the window target
+		// makes that class of bug impossible.
+		SDL_SetRenderTarget(theRenderer, nullptr);
+
 		const float aScale = aGameW / aLogicalW;
 		SDL_Rect aViewport = {};
 		aViewport.x = (int)SDL_lroundf(aGameX / aScale);
@@ -2663,6 +2674,10 @@ namespace PvzToolkitOverlay
 
 		// Draw the overlay with a full-window viewport at a 1:1 scale so it can
 		// use the whole device surface (all the leftover space is the left bar).
+		// Reset the target first: the game may have left a cache/texture target
+		// bound (see ApplyGameViewport), and drawing the panel into it would
+		// both lose the panel and corrupt that texture.
+		SDL_SetRenderTarget(theRenderer, nullptr);
 		SDL_SetRenderViewport(theRenderer, nullptr);
 		SDL_SetRenderScale(theRenderer, 1.0f, 1.0f);
 		SDL_SetRenderClipRect(theRenderer, nullptr);

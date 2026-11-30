@@ -276,6 +276,43 @@ Android 只是把 PC 写内存/asm 调用的部分限制在桥接已暴露的字
 
 ---
 
+## 5.1 渲染 bug 修复：第二次启动后 HUD/卡槽出现重影、噪声与错误贴图（2026-11-30）
+
+**用户反馈**：改成"游戏贴右 + 左栏面板"后，MuMu 上 IZE Enhanced 的游戏区**左上角约 (0,0)-(360,200) 逻辑像素**
+出现重影/重叠/错位——阳光数与卡片价格叠在一起、卡槽像画了两次（上下错开约 55px）、前两行植物也有残影；其余棋盘正常。
+
+**复现**（`android-port/out/`）：
+- 用交付的旧 APK：`render_bug_delivered.png` / `render_bug_delivered_zoom.png` 能复现（卡面竖向条纹 + 卡片重影）；
+- 用当前代码重建的 APK：**同一个模拟器会话里第 1 次启动干净（`run1_ize_hud.png`），第 2 次启动必现**
+  （`run2_ize_hud.png`、`diag_run2_hud.png`），宿主窗口截图（不经过游戏回读）同样能拍到 → 是真实画面损坏，不是截图伪影。
+- 触发与"截图/回读"无关：`host_run2_noshot.png` 干净，`after_one_shot.png`/`after_two_shots.png` 再拍也干净；
+  关键变量是**模拟器本次开机后启动过几次 App**（第 2 次起，GPU 显存里已有上一次进程留下的脏数据）。
+
+**根因**：`ReanimatorCache::MakeBlankSDL3Image()` 用
+`SDL_CreateTexture(..., SDL_TEXTUREACCESS_TARGET, w, h)` 创建离屏缓存纹理，**没有清屏就直接画缓存图再回读**。
+SDL/GLES 的 TARGET 纹理**不保证零初始化**：Android（MuMu 的 opengles2 后端）分配到的显存往往还是上一个进程
+释放的纹理/帧缓冲内容（上一次运行残留的 HUD、过场文字、卡面、僵尸图）。缓存图在绘制时按**整张纹理矩形**贴出，
+凡是渲染没有覆盖到的像素就露出这些脏数据 → 卡片上出现条纹、噪点、上一次 HUD 的残影，也就是"卡槽画了两遍/阳光数叠在一起"。
+第一次启动干净、第二次启动必现，正是因为第一次进程刚启动时显存还是干净的。
+（同一次修复也覆盖了 PC 端同类风险：Windows D3D11 的 TARGET 纹理同样不保证清零。）
+
+**修复**：
+1. `Lawn/System/ReanimationLawn.cpp` `MakeBlankSDL3Image()`：**纹理创建后立刻清屏一次**（bind target → 全纹理 viewport/scale 1 →
+   blend NONE、clear 到 (0,0,0,0) → 恢复原 target/混合模式）。未绘制区域保持透明，任何驱动残留都不可见。
+2. `SexyAppFramework/ToolkitOverlay.cpp`：`ApplyGameViewport()` / `BeginPixelRender()` 开头先
+   `SDL_SetRenderTarget(renderer, nullptr)`（防御性）：万一缓存/字体等路径在异常分支留下 target，
+   游戏/面板的下一帧不会把内容画进纹理里（否则窗口留旧帧、纹理被当 HUD 贴出来，同样产生重影）。
+3. 交付前清理了所有临时诊断（`[rb] want/now/match` 日志已删除）。
+
+**验证**（同一 MuMu 会话内连续 3 次冷启动游戏，每次进 IZE Enhanced 截图 + 宿主窗口截图）：
+- `fix2_run1.png` / `fix2_run2.png` / `fix2_run3.png`：三次 HUD 全部干净（修复前第 2、3 次必现）；
+  `fix2_run2_hud.png`、`fix2_run3_hud.png` 为 HUD 放大图；
+- 泳池黑夜 `fix2_pool.png`、黑夜屋顶 `fix2_roof.png`：HUD 干净（修复前这两个场景也会带脏数据）；
+- 真实屏幕（不经游戏回读）：`fix2_host_after.png` 干净；
+- 回归：面板开关 `fix2_panel_open.png`、选卡→草坪放置（IZE 卡生成僵尸、触摸坐标正确）`fix2_plant.png`、
+  暂停按钮 `fix2_pause.png`（GAME PAUSED）、FPS 98–99 / 10ms（`PVZPERF`）、自动收集正常（阳光 150→875）；
+- 修复后未再出现"卡槽画两次/阳光数叠加/卡面条纹"。
+
 ## 6. 涉及文件
 
 | 文件 | 改动 |
@@ -291,8 +328,8 @@ Android 只是把 PC 写内存/asm 调用的部分限制在桥接已暴露的字
 
 | 文件 | 大小 | SHA256 |
 |---|---|---|
-| `PvZ_GOTY_Android_arm64-v8a.apk`（真机） | 102,265,347 B (97.5 MB) | `2E54623A7BCFDACABB75AD3CD326280B1683E3B46868F53492549E8205E4CA21` |
-| `PvZ_GOTY_Android_x86_64.apk`（MuMu/模拟器） | 103,218,808 B (98.4 MB) | `DCE66697EE9D9AE6FE282B598FE0AB2F1B14C18017165FC6F63902C2B2105165` |
+| `PvZ_GOTY_Android_arm64-v8a.apk`（真机） | 102,265,155 B (97.5 MB) | `49EB15AD81703723A860238CD473E0781390FC12B7809FB4687CBEC4B5E81EBA` |
+| `PvZ_GOTY_Android_x86_64.apk`（MuMu/模拟器） | 103,218,936 B (98.4 MB) | `C70863560B1A6774A60A026E0A375E617719033E680FBE2736166621C9E9DD7D` |
 
 构建命令：`scripts\build_android.bat arm64-v8a m1` / `scripts\build_android.bat x86_64 m1`。
 注意：这两个 APK 构建时工作区里还有另一个智能体（cache-broken-fix）未提交的 PC 缓存图修复代码；
