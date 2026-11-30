@@ -3255,6 +3255,20 @@ static bool IZombiePoolNightDancerTeamInRow(Zombie* theLeader, int theRow)
 // 大蒜空行随后出现待补召唤时也必须恢复等待, 不能在补召唤延迟期间提前离场。
 static bool IZombiePoolNightDancerTeamFull(Zombie* theLeader);
 
+// 泳池黑夜: 竖直(上/下)方向是否已有伴舞在场。
+// 竖直方向共用同一个编号(1/2 里当前可用的那个); 舞王换行后竖直方向可能翻转,
+// 但已经在场的那只不换编号、不重复召唤, 只有真的缺了才按当前行可用的方向补。
+static bool IZombiePoolNightDancerVerticalAlive(Zombie* theLeader)
+{
+    for (int i = 0; i < 2; i++)
+    {
+        Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
+        if (aBackup != nullptr && !aBackup->IsDeadOrDying())
+            return true;
+    }
+    return false;
+}
+
 static bool IZombiePoolNightDancerWillSummonInRow(Zombie* theLeader, int theRow)
 {
     // 队伍已满(本行可用槽位都用完)时不会再有补召唤, 不能把它算作"还会来人",
@@ -3262,10 +3276,16 @@ static bool IZombiePoolNightDancerWillSummonInRow(Zombie* theLeader, int theRow)
     if (IZombiePoolNightDancerTeamFull(theLeader))
         return false;
 
+    bool aVerticalAlive = IZombiePoolNightDancerVerticalAlive(theLeader);
+
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aBackup = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
         if (aBackup != nullptr && !aBackup->IsDeadOrDying())
+            continue;
+
+        // 竖直编号已有成员时不会再补竖直方向, 预测必须与 SummonBackupDancers 一致.
+        if ((i == 0 || i == 1) && aVerticalAlive)
             continue;
 
         int aSummonRow = theLeader->mRow;
@@ -3369,10 +3389,13 @@ void Zombie::SummonBackupDancers()
     if (!mHasHead)
         return;
 
-    // 泳池黑夜: 只补到本行实际可用的槽位数, 避免大蒜换行后槽位映射变化多出第 4 只伴舞.
+    // 泳池黑夜: 队伍固定为"左 / 右 / 竖直方向"三只(竖直方向 = 当前行唯一可用的相邻陆地行).
+    // 编号不随舞王换行改变: 左/右永远在舞王左右, 竖直方向共用同一个编号;
+    // 缺失时按缺失的那个方向补, 竖直方向若已翻转则补到当前行可用的那一侧.
     bool aIsPoolNight = mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT;
     int aCapacity = aIsPoolNight ? IZombiePoolNightDancerSlotCapacity(this) : NUM_BACKUP_DANCERS;
     int aExisting = aIsPoolNight ? IZombiePoolNightDancerAliveBackupCount(this) : 0;
+    bool aVerticalAlive = aIsPoolNight ? IZombiePoolNightDancerVerticalAlive(this) : true;
 
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
@@ -3381,6 +3404,9 @@ void Zombie::SummonBackupDancers()
         {
             if (aIsPoolNight && aExisting >= aCapacity)
                 break;
+
+            if (aIsPoolNight && (i == 0 || i == 1) && aVerticalAlive)
+                continue;
 
             int aRow, aPosX;
             switch (i)
@@ -3394,7 +3420,11 @@ void Zombie::SummonBackupDancers()
 
             mFollowerZombieID[i] = SummonBackupDancer(aRow, aPosX);
             if (aIsPoolNight && mFollowerZombieID[i] != ZombieID::ZOMBIEID_NULL)
+            {
                 aExisting++;
+                if (i == 0 || i == 1)
+                    aVerticalAlive = true;
+            }
         }
     }
 }
