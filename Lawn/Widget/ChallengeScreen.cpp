@@ -588,14 +588,31 @@ void ChallengeScreen::DrawButton(Graphics* g, int theChallengeIndex)
 				}
 				g->SetColorizeImages(true);
 			}
+			// IZE 变体使用对应场景的缩略图: 0=白天 1=黑夜 2=泳池 3=浓雾 4=屋顶
+			// (水池黑夜=泳池, 黑夜屋顶=屋顶, 增强/困难=黑夜)
+			Image* aIconImage = Sexy::IMAGE_CHALLENGE_THUMBNAILS;
+			int aIconIndex = aDef.mChallengeIconIndex;
 			if (mPageIndex == CHALLENGE_PAGE_SURVIVAL || mPageIndex == CHALLENGE_PAGE_LIMBO_SURVIVAL)
 			{
-				g->DrawImageCel(Sexy::IMAGE_SURVIVAL_THUMBNAILS, aPosX + 13, aPosY + 4, aDef.mChallengeIconIndex);
+				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
 			}
-			else
+			else if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
 			{
-				g->DrawImageCel(Sexy::IMAGE_CHALLENGE_THUMBNAILS, aPosX + 13, aPosY + 4, aDef.mChallengeIconIndex);
+				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
+				aIconIndex = 2;
 			}
+			else if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+			{
+				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
+				aIconIndex = 4;
+			}
+			else if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
+			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED)
+			{
+				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
+				aIconIndex = 1;
+			}
+			g->DrawImageCel(aIconImage, aPosX + 13, aPosY + 4, aIconIndex);
 
 			// ============================================================================================
 			// ▲ 绘制小游戏按钮边框
