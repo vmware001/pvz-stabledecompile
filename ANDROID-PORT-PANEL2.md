@@ -332,8 +332,8 @@ SDL/GLES 的 TARGET 纹理**不保证零初始化**：Android（MuMu 的 opengle
 | `PvZ_GOTY_Android_x86_64.apk`（MuMu/模拟器） | 103,218,936 B (98.4 MB) | `C70863560B1A6774A60A026E0A375E617719033E680FBE2736166621C9E9DD7D` |
 
 构建命令：`scripts\build_android.bat arm64-v8a m1` / `scripts\build_android.bat x86_64 m1`。
-注意：这两个 APK 构建时工作区里还有另一个智能体（cache-broken-fix）未提交的 PC 缓存图修复代码；
-本文件记录的 Android 改动本身与那些改动无交集（见 §7 最后一条）。
+这两个 APK 来自 2026-11-30 的 `a6fa81f`（含 PC 缓存图修复 aba5c4c + 本轮渲染 bug 修复）；x86_64 已在 MuMu 上实测，
+arm64 只保证构建通过（无真机）。
 
 ## 7. 未验证 / 限制
 
