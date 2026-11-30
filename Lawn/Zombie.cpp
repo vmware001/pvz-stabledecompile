@@ -3298,6 +3298,18 @@ void Zombie::SummonBackupDancers()
 //0x528A50
 bool Zombie::NeedsMoreBackupDancers()
 {
+    // 泳池黑夜: 已经召唤出一对伴舞就不再补召唤,
+    // 否则舞王吃大蒜换行后, 原来因水路/越界号空的槽位变成可召唤, 会多补出第 4 只伴舞.
+    if (mApp->IsIZombieLevel() && mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
+    {
+        for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+        {
+            Zombie* aAliveBackup = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
+            if (aAliveBackup != nullptr && !aAliveBackup->IsDeadOrDying())
+                return false;
+        }
+    }
+
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aZombie = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
@@ -4831,6 +4843,18 @@ static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
 // 能重召 -> 继续等待; 不能重召(那行不能有伴舞/在边缘不再补召前面的) -> 当作已经不存在, 不阻拦舞王走出地图.
 static bool IZombieBackupCanBeResummoned(Zombie* theLeader, int theIndex)
 {
+    if (theLeader->mApp->IsIZombieLevel() && theLeader->mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
+    {
+        // 泳池黑夜只在一个伴舞都没有时才会重新召唤.
+        for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+        {
+            Zombie* aZombie = theLeader->mBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
+            if (aZombie != nullptr && !aZombie->IsDeadOrDying())
+                return false;
+        }
+        return true;
+    }
+
     switch (theIndex)
     {
     case 0:
@@ -5899,6 +5923,7 @@ void Zombie::UpdateYuckyFace()
     if (mYuckyFaceCounter == 170)
     {
         StartWalkAnim(20);
+        int aOldRow = mRow;
 
         bool aCanGoUp = true;
         bool aCanGoDown = true;
@@ -5943,6 +5968,22 @@ void Zombie::UpdateYuckyFace()
         else
         {
             TOD_ASSERT();
+        }
+
+        // 舞王吃大蒜换行时, 伴舞整队跟着换到同一行,
+        // 避免留在原来那条路分成两队.
+        if (mRow != aOldRow && mZombieType == ZombieType::ZOMBIE_DANCER)
+        {
+            for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
+            {
+                Zombie* aBackup = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
+                if (aBackup != nullptr && !aBackup->IsDeadOrDying())
+                {
+                    aBackup->SetRow(mRow);
+                    aBackup->mPosY = aBackup->GetPosYBasedOnRow(mRow);
+                    aBackup->mY = (int)aBackup->mPosY;
+                }
+            }
         }
     }
 }
