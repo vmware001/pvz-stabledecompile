@@ -5923,7 +5923,6 @@ void Zombie::UpdateYuckyFace()
     if (mYuckyFaceCounter == 170)
     {
         StartWalkAnim(20);
-        int aOldRow = mRow;
 
         bool aCanGoUp = true;
         bool aCanGoDown = true;
@@ -5970,21 +5969,6 @@ void Zombie::UpdateYuckyFace()
             TOD_ASSERT();
         }
 
-        // 舞王吃大蒜换行时, 伴舞整队跟着换到同一行,
-        // 避免留在原来那条路分成两队.
-        if (mRow != aOldRow && mZombieType == ZombieType::ZOMBIE_DANCER)
-        {
-            for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
-            {
-                Zombie* aBackup = mBoard->ZombieTryToGet(mFollowerZombieID[i]);
-                if (aBackup != nullptr && !aBackup->IsDeadOrDying())
-                {
-                    aBackup->SetRow(mRow);
-                    aBackup->mPosY = aBackup->GetPosYBasedOnRow(mRow);
-                    aBackup->mY = (int)aBackup->mPosY;
-                }
-            }
-        }
     }
 }
 
