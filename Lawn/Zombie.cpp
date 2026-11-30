@@ -4823,43 +4823,22 @@ static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
     return false;
 }
 
-// 补助: 舞王小队(舞王+3 个伴舞)是否有成员在指定行(大蒜把伴舞换行后,被换走的那条路就没人了).
-static bool IZombieDancerTeamInRow(Board* theBoard, Zombie* theLeader, int theRow)
+// 补助: 所有伴舞(全部 4 个)都活着且都在舞王当前所在的行.
+// 这种情况说明队伍已经被大蒜全部换到同一条路, 等剩下的脑子无意义 -> 舞王直接走出地图, 不再在边缘等.
+// 伴舞阵亡/换了不在舞王行 -> 保持原有的"等待"(避免漏掉脑子).
+static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeader)
 {
-    if (theLeader == nullptr || theLeader->mRow == theRow)
-        return theLeader != nullptr;
+    if (theLeader == nullptr)
+        return false;
 
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
         Zombie* aDancer = theBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
-        if (aDancer != nullptr && !aDancer->IsDeadOrDying() && aDancer->mRow == theRow)
-            return true;
+        if (aDancer == nullptr || aDancer->IsDeadOrDying() || aDancer->mRow != theLeader->mRow)
+            return false;
     }
 
-    return false;
-}
-
-// 补助: 舞王只有在"有脑子且那行还有舞王小队成员"时才在边缘等待;
-// 大蒜把伴舞/舞王吸到同一行后, 剩下的脑子那行没有小队成员 -> 不再等待, 正常走出地图.
-static bool IZombieHasReachableBrainNearRow(Board* theBoard, Zombie* theLeader, int theRow)
-{
-    bool aSkipPoolRows = theBoard->mApp != nullptr &&
-        theBoard->mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT;
-    for (int aRow = theRow - 1; aRow <= theRow + 1; aRow++)
-    {
-        if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y)
-            continue;
-        if (aSkipPoolRows && theBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL)
-            continue;
-        if (!IZombieDancerTeamInRow(theBoard, theLeader, aRow))
-            continue;
-
-        GridItem* aBrain = theBoard->GetGridItemAt(GRIDITEM_IZOMBIE_BRAIN, 0, aRow);
-        if (aBrain != nullptr && aBrain->mGridItemState != GRIDITEM_STATE_BRAIN_SQUISHED)
-            return true;
-    }
-
-    return false;
+    return true;
 }
 
 //0x52AA40
@@ -4992,7 +4971,7 @@ void Zombie::UpdateZombieWalking()
                 const float DANCER_EXTRA_LEFT = 40.0f;
                 if (mZombieType == ZombieType::ZOMBIE_DANCER)
                 {
-                    if (IZombieHasReachableBrainNearRow(mBoard, this, mRow))
+                    if (IZombieHasBrainNearRow(mBoard, mRow) && !IZombieAllBackupDancersInDancerRow(mBoard, this))
                     {
                         float aDancerStopX = 20.0f - DANCER_EXTRA_LEFT - mZombieAttackRect.mX;
                         if (aNewPosX < aDancerStopX)
@@ -5005,7 +4984,8 @@ void Zombie::UpdateZombieWalking()
                 {
                     Zombie* aLeader = mBoard->ZombieTryToGet(mRelatedZombieID);
                     if (aLeader != nullptr && !aLeader->IsDeadOrDying() &&
-                        IZombieHasReachableBrainNearRow(mBoard, aLeader, aLeader->mRow))
+                        IZombieHasBrainNearRow(mBoard, aLeader->mRow) &&
+                        !IZombieAllBackupDancersInDancerRow(mBoard, aLeader))
                     {
                         float aLeaderStopX = 20.0f - DANCER_EXTRA_LEFT - aLeader->mZombieAttackRect.mX;
                         if (aLeader->mPosX <= aLeaderStopX)
