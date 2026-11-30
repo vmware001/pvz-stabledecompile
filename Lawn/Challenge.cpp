@@ -5188,6 +5188,7 @@ static bool IZombieCantHavePumpkin(SeedType theSeedType)
     case SEED_SPIKEWEED:
     case SEED_SPIKEROCK:
     case SEED_CATTAIL:
+    case SEED_GARLIC:
 #ifdef _HAS_BLOOM_AND_DOOM_CONTENTS
     case SEED_CHERRYHOVERBOMB:
     case SEED_NUKECUMBER:
@@ -6111,6 +6112,46 @@ void Challenge::IZombieInitLevel()
 					if (mBoard->GetTopPlantAt(aCol, aRow, PlantPriority::TOPPLANT_ONLY_UNDER_PLANT) == nullptr)
 						IZombieSetupPlant(mBoard->NewPlant(aCol, aRow, SEED_FLOWERPOT));
 				}
+			}
+		}
+
+		// 泳池黑夜: 50% 概率把一个陆地格子上已有的主体植物原地换成大蒜
+		// (每关最多 1 个; 主体数量不变; 不套南瓜头; 放在所有布阵/替换规则之后, 不会再被改掉)
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && Rand(100) < 50)
+		{
+			bool aPumpkinAt[MAX_GRID_SIZE_X][MAX_GRID_SIZE_Y] = {};
+			Plant* aPumpkinScan = nullptr;
+			while (mBoard->IteratePlants(aPumpkinScan))
+			{
+				if (aPumpkinScan->mSeedType == SEED_PUMPKINSHELL && aPumpkinScan->mPlantCol >= 0 &&
+					aPumpkinScan->mPlantCol < MAX_GRID_SIZE_X && aPumpkinScan->mRow >= 0 && aPumpkinScan->mRow < MAX_GRID_SIZE_Y)
+					aPumpkinAt[aPumpkinScan->mPlantCol][aPumpkinScan->mRow] = true;
+			}
+
+			Plant* aGarlicCandidates[MAX_GRID_SIZE_X * MAX_GRID_SIZE_Y];
+			int aGarlicCandidateCount = 0;
+			Plant* aGarlicPlant = nullptr;
+			while (mBoard->IteratePlants(aGarlicPlant))
+			{
+				if (aGarlicPlant->mPlantCol < 0 || aGarlicPlant->mRow < 0 || aGarlicPlant->mRow >= MAX_GRID_SIZE_Y)
+					continue;
+				if (mBoard->mPlantRow[aGarlicPlant->mRow] == PlantRowType::PLANTROW_POOL)
+					continue;
+				if (aGarlicPlant->mSeedType == SEED_GARLIC || aGarlicPlant->mSeedType == SEED_PUMPKINSHELL ||
+					aGarlicPlant->mSeedType == SEED_LILYPAD || aGarlicPlant->mSeedType == SEED_FLOWERPOT)
+					continue;
+				// 已经套着南瓜头的格子不选, 保证大蒜身上没有南瓜头
+				if (aPumpkinAt[aGarlicPlant->mPlantCol][aGarlicPlant->mRow])
+					continue;
+				aGarlicCandidates[aGarlicCandidateCount++] = aGarlicPlant;
+			}
+
+			if (aGarlicCandidateCount > 0)
+			{
+				Plant* aGarlicTarget = aGarlicCandidates[Rand(aGarlicCandidateCount)];
+				aGarlicTarget->RemoveEffects();
+				aGarlicTarget->PlantInitialize(aGarlicTarget->mPlantCol, aGarlicTarget->mRow, SEED_GARLIC, SEED_NONE);
+				IZombieSetupPlant(aGarlicTarget);
 			}
 		}
 
