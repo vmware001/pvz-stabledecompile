@@ -4827,6 +4827,25 @@ static bool IZombieHasBrainNearRow(Board* theBoard, int theRow)
 // 注意: 水路或某些模式下相邻可用的行只有一条, 伴舞可能只有 3 个(不是固定 4 个).
 // 所以只统计"非 NULL 的 follower ID"(实际召唤出来的伴舞); ZOMBIEID_NULL 表示那条行没有伴舞(或已死亡等待重新召唤).
 // 如果有伴舞换行/偏离舞王的行 -> 返回 false(保持原有的"等待"), 避免提前走人漏掉脑子.
+// 判断某个伴舞缺席后是否还会被 NeedsMoreBackupDancers 重新召唤出来:
+// 能重召 -> 继续等待; 不能重召(那行不能有伴舞/在边缘不再补召前面的) -> 当作已经不存在, 不阻拦舞王走出地图.
+static bool IZombieBackupCanBeResummoned(Zombie* theLeader, int theIndex)
+{
+    switch (theIndex)
+    {
+    case 0:
+        return theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow - 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave);
+    case 1:
+        return theLeader->mBoard->RowCanHaveZombieType(theLeader->mRow + 1, ZombieType::ZOMBIE_BACKUP_DANCER, theLeader->mFromWave);
+    case 2:
+        return theLeader->mPosX >= 100.0f;
+    case 3:
+        return !(theLeader->mMindControlled && theLeader->mPosX > 700.0f);
+    default:
+        return true;
+    }
+}
+
 static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeader)
 {
     if (theLeader == nullptr)
@@ -4835,11 +4854,17 @@ static bool IZombieAllBackupDancersInDancerRow(Board* theBoard, Zombie* theLeade
     int aExistingCount = 0;
     for (int i = 0; i < NUM_BACKUP_DANCERS; i++)
     {
-        if (theLeader->mFollowerZombieID[i] == ZombieID::ZOMBIEID_NULL)
-            continue;
-
         Zombie* aDancer = theBoard->ZombieTryToGet(theLeader->mFollowerZombieID[i]);
-        if (aDancer == nullptr || aDancer->IsDeadOrDying() || aDancer->mRow != theLeader->mRow)
+        bool aGone = (aDancer == nullptr || aDancer->IsDeadOrDying());
+
+        if (aGone)
+        {
+            if (IZombieBackupCanBeResummoned(theLeader, i))
+                return false;   // 会重新召唤出来, 继续等
+            continue;           // 已经走出地图/不再召唤 -> 不阻拦
+        }
+
+        if (aDancer->mRow != theLeader->mRow)
             return false;
 
         aExistingCount++;
