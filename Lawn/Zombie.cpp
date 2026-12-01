@@ -7764,7 +7764,9 @@ void Zombie::DrawButter(Graphics* g, const ZombieDrawPosition& theDrawPos)
 // ============================================================================
 namespace
 {
-    // 僵尸血量以一颗豌豆的伤害为单位: 1 颗豌豆 = 20 点伤害, 向上取整到整颗豌豆.
+    // 僵尸血量以一颗豌豆的伤害为单位: 1 颗豌豆 = 20 点伤害.
+    // 只显示"完整的豌豆伤害"数量: 不足一颗豌豆的零头(用户口中的"临界值")不算,
+    // 例如 IZE 里 70 HP 的小鬼僵尸显示 3 (而不是向上取整的 4).
     const int TOOLKIT_PEA_DAMAGE = 20;
 
     int ToolkitHealthToPeas(int theHealth)
@@ -7772,7 +7774,7 @@ namespace
         if (theHealth <= 0)
             return 0;
 
-        return (theHealth + TOOLKIT_PEA_DAMAGE - 1) / TOOLKIT_PEA_DAMAGE;
+        return theHealth / TOOLKIT_PEA_DAMAGE;
     }
 
     float ToolkitHealthPercent(int theHealth, int theMaxHealth)
@@ -7880,6 +7882,17 @@ namespace
         ToolkitDrawOutlinedText(g, StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth)),
             thePosX + 25, thePosY - 25, DrawStringJustification::DS_ALIGN_CENTER);
     }
+
+    // 断头/死亡阶段: 血量已经归零, 但僵尸本体还在播放倒地动画. 此时按用户要求显示 0,
+    // 不再显示死亡前的剩余血量.
+    void ToolkitDrawZombieHealthDead(Graphics* g, int thePosX, int thePosY)
+    {
+        g->SetColor(Color(110, 25, 25));
+        g->FillRect(thePosX, thePosY, 50, 5);
+        g->SetColor(Color::Black);
+        g->DrawRect(thePosX, thePosY, 50, 5);
+        ToolkitDrawOutlinedText(g, _S("0"), thePosX + 25, thePosY - 19, DrawStringJustification::DS_ALIGN_CENTER);
+    }
 }
 
 //0x52E2E0
@@ -7975,7 +7988,11 @@ void Zombie::Draw(Graphics* g)
     g->ClearClipRect();
 
     bool aToolkitShowHealth = (gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) != 0;
-    if (mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() && (aToolkitShowHealth || mApp->mShowHealthBar) && mHasHead && !IsDeadOrDying() && !mApp->IsWhackAZombieLevel() &&
+    // 修改器血量显示: 断头/死亡阶段的僵尸也要显示(血量 0), 因此不再要求 mHasHead 且不排除 IsDeadOrDying;
+    // 原版 mShowHealthBar 的条件保持原样(mHasHead + 非死亡).
+    if (mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() &&
+        (aToolkitShowHealth || (mApp->mShowHealthBar && mHasHead && !IsDeadOrDying())) &&
+        !mApp->IsWhackAZombieLevel() &&
         (EffectedByDamage(1U) || EffectedByDamage(2U) || EffectedByDamage(4U) || EffectedByDamage(8U) || EffectedByDamage(129U) && mMindControlled)
         ) {
 
@@ -8006,8 +8023,16 @@ void Zombie::Draw(Graphics* g)
 
         if (aToolkitShowHealth)
         {
-            // 修改器 "显示僵尸血量": 豌豆为单位 + 本体/防具分行 + 3 阶段配色.
-            ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY);
+            if (IsDeadOrDying() || !mHasHead)
+            {
+                // 断头死亡: 血量按 0 显示(用户明确要求).
+                ToolkitDrawZombieHealthDead(g, HEALTH_POSX, HEALTH_POSY);
+            }
+            else
+            {
+                // 修改器 "显示僵尸血量": 豌豆为单位 + 本体/防具分行 + 3 阶段配色.
+                ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY);
+            }
         }
         else
         {

@@ -4873,6 +4873,10 @@ namespace
         if (thePlant->mPlantHealth <= 0 || thePlant->mDead || thePlant->mSquished || thePlant->mPlantCol < 0)
             return;
 
+        // 满血植物不显示血量(用户要求): 只有掉过血才显示数字和血条.
+        if (thePlant->mPlantMaxHealth <= 0 || thePlant->mPlantHealth >= thePlant->mPlantMaxHealth)
+            return;
+
         Board* aBoard = thePlant->mBoard;
         if (aBoard == nullptr || aBoard->mApp == nullptr || aBoard->mApp->mGameScene != GameScenes::SCENE_PLAYING)
             return;
