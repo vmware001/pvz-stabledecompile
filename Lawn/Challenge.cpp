@@ -5612,7 +5612,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 	}
 
 	// 泳池黑夜: 兜底保证没有陆地格上的猫尾草(优先挪到空的水路格, 挪不动就换成玉米投手).
-	// 向日葵数量不在这里处理: 最终会在 IZombieInitLevel() 的大蒜规则之后统一归一化到 5 或 6 朵.
+	// 向日葵数量不在这里处理: 已由 IZombieInitLevel() 按"原版生成数量"直接定好(见那里池夜的分支).
 	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
 	{
 		Plant* aPoolFixPlant = nullptr;
@@ -5947,11 +5947,19 @@ void Challenge::IZombieInitLevel()
 		}
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED)
 			aPuffshroomCount = min(aPuffshroomCount, 5);
-		// 泳池黑夜 / 黑夜屋顶: 小喷菇最多 4 棵, 保证向日葵至少 4 朵(8 - 4)
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+		// 黑夜屋顶: 小喷菇最多 4 棵, 保证向日葵至少 4 朵(8 - 4); 池夜不走这个帽(见下)
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
 			aPuffshroomCount = min(aPuffshroomCount, 4);
-		int aSunflowerCount = 8 - aPuffshroomCount;
+		int aVanillaSunflower = 8 - aPuffshroomCount;
+		int aSunflowerCount = aVanillaSunflower;
+		// 泳池黑夜: 先按原版公式取"向日葵 = 8 - 小喷菇"(小喷菇按关卡公式随机);
+		// 原版值 >= 4 就完全保持原版; 只有原版值 < 4 时才改成 50% 4 朵 / 50% 5 朵,
+		// 小喷菇相应变成 4 或 3, 保持"向日葵 + 小喷菇 = 8"与原版总量一致.
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && aVanillaSunflower < 4)
+		{
+			aSunflowerCount = 4 + (Rand(100) < 50 ? 1 : 0);
+			aPuffshroomCount = 8 - aSunflowerCount;
+		}
 		IZombiePlacePlants(SEED_SUNFLOWER, aSunflowerCount, -1);
 		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
 
@@ -6142,66 +6150,6 @@ void Challenge::IZombieInitLevel()
 				aGarlicTarget->RemoveEffects();
 				aGarlicTarget->PlantInitialize(aGarlicTarget->mPlantCol, aGarlicTarget->mRow, SEED_GARLIC, SEED_NONE);
 				IZombieSetupPlant(aGarlicTarget);
-			}
-		}
-
-		// 泳池黑夜: 最终向日葵数量固定为 5 朵或 6 朵(各 50% 概率), 放在大蒜规则之后做最后归一化,
-		// 之后没有任何规则再改动植物阵容(大蒜/猫尾草/南瓜头结构都保留, 只在原格换植物).
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
-		{
-			int aSunflowerTarget = 5 + (Rand(100) < 50 ? 1 : 0);
-
-			int aSunflowerCount = 0;
-			Plant* aSunScan = nullptr;
-			while (mBoard->IteratePlants(aSunScan))
-			{
-				if (aSunScan->mSeedType == SEED_SUNFLOWER && aSunScan->mPlantCol >= 0)
-					aSunflowerCount++;
-			}
-
-			// 不足 target: 把其它主体植物原地改成向日葵(不动南瓜头/睡莲/花盆/大蒜)
-			while (aSunflowerCount < aSunflowerTarget)
-			{
-				Plant* aConvertPlant = nullptr;
-				bool aConverted = false;
-				while (mBoard->IteratePlants(aConvertPlant))
-				{
-					if (aConvertPlant->mSeedType == SEED_SUNFLOWER || aConvertPlant->mSeedType == SEED_PUMPKINSHELL ||
-						aConvertPlant->mSeedType == SEED_LILYPAD || aConvertPlant->mSeedType == SEED_FLOWERPOT ||
-						aConvertPlant->mSeedType == SEED_GARLIC || aConvertPlant->mPlantCol < 0)
-						continue;
-					aConvertPlant->RemoveEffects();
-					aConvertPlant->PlantInitialize(aConvertPlant->mPlantCol, aConvertPlant->mRow, SEED_SUNFLOWER, SEED_NONE);
-					IZombieSetupPlant(aConvertPlant);
-					aConverted = true;
-					break;
-				}
-				if (!aConverted)
-					break;
-				aSunflowerCount++;
-			}
-
-			// 超过 target: 随机挑多余的向日葵原地改成攻击性植物
-			while (aSunflowerCount > aSunflowerTarget)
-			{
-				Plant* aSunCandidates[MAX_GRID_SIZE_X * MAX_GRID_SIZE_Y];
-				int aSunCandidateCount = 0;
-				Plant* aSunPickScan = nullptr;
-				while (mBoard->IteratePlants(aSunPickScan))
-				{
-					if (aSunPickScan->mSeedType == SEED_SUNFLOWER && aSunPickScan->mPlantCol >= 0 &&
-						aSunCandidateCount < MAX_GRID_SIZE_X * MAX_GRID_SIZE_Y)
-						aSunCandidates[aSunCandidateCount++] = aSunPickScan;
-				}
-				if (aSunCandidateCount <= 0)
-					break;
-
-				Plant* aRemoveSun = aSunCandidates[Rand(aSunCandidateCount)];
-				aRemoveSun->RemoveEffects();
-				aRemoveSun->PlantInitialize(aRemoveSun->mPlantCol, aRemoveSun->mRow,
-					IZombiePickAttackingPlantForChomper(), SEED_NONE);
-				IZombieSetupPlant(aRemoveSun);
-				aSunflowerCount--;
 			}
 		}
 
