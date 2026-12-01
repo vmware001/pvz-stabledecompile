@@ -153,6 +153,7 @@ enum PvzToolkitCheatBits
 	TK_CHEAT_READONLY          = 1 << 25,
 	TK_CHEAT_UNLOCK_LIMBO      = 1 << 26,
 	TK_CHEAT_UNLOCK_SUN        = 1 << 27,
+	TK_CHEAT_SHOW_HEALTH       = 1 << 28,
 };
 
 enum PvzToolkitCommand

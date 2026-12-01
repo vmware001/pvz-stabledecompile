@@ -7757,6 +7757,131 @@ void Zombie::DrawButter(Graphics* g, const ZombieDrawPosition& theDrawPos)
     TodDrawImageScaledF(g, aImage, aOffsetX, aOffsetY, aScale, aScale);
 }
 
+// ============================================================================
+// PvZ Toolkit 修改器: "显示植物和僵尸血量" (TK_CHEAT_SHOW_HEALTH) - 僵尸侧
+// 仅在桥接标志位打开时使用下面的增强版血条; 只打开原版 mShowHealthBar 时
+// 仍然走原来的绘制代码, 外观与行为完全不变.
+// ============================================================================
+namespace
+{
+    // 僵尸血量以一颗豌豆的伤害为单位: 1 颗豌豆 = 20 点伤害, 向上取整到整颗豌豆.
+    const int TOOLKIT_PEA_DAMAGE = 20;
+
+    int ToolkitHealthToPeas(int theHealth)
+    {
+        if (theHealth <= 0)
+            return 0;
+
+        return (theHealth + TOOLKIT_PEA_DAMAGE - 1) / TOOLKIT_PEA_DAMAGE;
+    }
+
+    float ToolkitHealthPercent(int theHealth, int theMaxHealth)
+    {
+        if (theMaxHealth <= 0)
+            return 0.0f;
+
+        float aPercent = (float)theHealth / (float)theMaxHealth;
+        if (aPercent < 0.0f)
+            return 0.0f;
+        if (aPercent > 1.0f)
+            return 1.0f;
+        return aPercent;
+    }
+
+    // 3 阶段配色: > 2/3 绿, > 1/3 黄, 其余红.
+    Color ToolkitHealthStageColor(float thePercent)
+    {
+        if (thePercent > 2.0f / 3.0f)
+            return Color(75, 255, 75);
+        if (thePercent > 1.0f / 3.0f)
+            return Color(255, 255, 75);
+        return Color(255, 75, 75);
+    }
+
+    // 白字黑描边 (上下左右各偏移 1px 画黑字, 最后画白字).
+    void ToolkitDrawOutlinedText(Graphics* g, const SexyString& theText, int thePosX, int thePosY, DrawStringJustification theJustification)
+    {
+        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        TodDrawString(g, theText, thePosX - 1, thePosY, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX + 1, thePosY, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY - 1, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY + 1, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY, aFont, Color::White, theJustification);
+    }
+
+    // 50x5 血条: 暗红底 + 阶段色填充 + 黑色边框.
+    void ToolkitDrawHealthBar(Graphics* g, int thePosX, int thePosY, float thePercent, const Color& theFillColor)
+    {
+        g->SetColor(Color(110, 25, 25));
+        g->FillRect(thePosX, thePosY, 50, 5);
+
+        if (thePercent > 0.0f)
+        {
+            g->SetColor(theFillColor);
+            g->FillRect(thePosX, thePosY, (int)(50 * thePercent), 5);
+        }
+
+        g->SetColor(Color::Black);
+        g->DrawRect(thePosX, thePosY, 50, 5);
+    }
+
+    // 增强版僵尸血条:
+    // - 一类防具(头盔): 只画一行总血量(本体+头盔, 有飞行血时并入), 颜色按头盔剩余比例分 3 阶段;
+    // - 二类防具(铁门/报纸/梯子等): 画本体行 + 防具行两行, 各自按剩余比例填充和分阶段配色;
+    // - 同时有一类+二类防具: 总血量一行 + 防具单独一行;
+    // - 没有防具时只画本体一行; 气球等的飞行血算作防具行.
+    // 数字单位是豌豆伤害(向上取整), 两行时合并成 "本体/防具" 画在上面一行的上方, 避免两行数字互相遮挡.
+    void ToolkitDrawZombieHealth(Graphics* g, Zombie* theZombie, int thePosX, int thePosY)
+    {
+        bool aHasHelm = theZombie->mHelmType != HelmType::HELMTYPE_NONE;
+        bool aHasShield = theZombie->mShieldType != ShieldType::SHIELDTYPE_NONE;
+        bool aHasFlying = theZombie->IsFlying() && theZombie->mFlyingHealth > 0;
+
+        int aFlyingHealth = aHasFlying ? theZombie->mFlyingHealth : 0;
+        int aFlyingMaxHealth = aHasFlying ? theZombie->mFlyingMaxHealth : 0;
+        int aShieldHealth = (aHasShield ? theZombie->mShieldHealth : 0) + aFlyingHealth;
+        int aShieldMaxHealth = (aHasShield ? theZombie->mShieldMaxHealth : 0) + aFlyingMaxHealth;
+        bool aDrawShieldRow = (aHasShield || aHasFlying) && aShieldMaxHealth > 0;
+
+        int aBodyRowHealth = theZombie->mBodyHealth;
+        int aBodyRowMaxHealth = theZombie->mBodyMaxHealth;
+        Color aBodyRowColor = ToolkitHealthStageColor(ToolkitHealthPercent(aBodyRowHealth, aBodyRowMaxHealth));
+
+        if (aHasHelm)
+        {
+            // 一类防具: 一行显示本体 + 头盔的总血量; 没有防具行时把飞行血也算进这一行.
+            aBodyRowHealth += theZombie->mHelmHealth;
+            aBodyRowMaxHealth += theZombie->mHelmMaxHealth;
+            if (!aDrawShieldRow)
+            {
+                aBodyRowHealth += aFlyingHealth;
+                aBodyRowMaxHealth += aFlyingMaxHealth;
+            }
+
+            float aHelmPercent = theZombie->mHelmMaxHealth > 0 ? theZombie->mHelmHealth / (float)theZombie->mHelmMaxHealth : 1.0f;
+            aBodyRowColor = ToolkitHealthStageColor(aHelmPercent);
+        }
+
+        float aBodyRowPercent = ToolkitHealthPercent(aBodyRowHealth, aBodyRowMaxHealth);
+
+        if (!aDrawShieldRow)
+        {
+            ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
+            ToolkitDrawOutlinedText(g, StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth)), thePosX + 25, thePosY - 19, DrawStringJustification::DS_ALIGN_CENTER);
+            return;
+        }
+
+        // 两行: 本体(或总血量)行沿用原版 HEALTH_POSY, 防具行放在它上方 6px.
+        float aShieldPercent = ToolkitHealthPercent(aShieldHealth, aShieldMaxHealth);
+        Color aShieldColor = ToolkitHealthStageColor(aShieldPercent);
+
+        ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
+        ToolkitDrawHealthBar(g, thePosX, thePosY - 6, aShieldPercent, aShieldColor);
+        ToolkitDrawOutlinedText(g, StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth)),
+            thePosX + 25, thePosY - 25, DrawStringJustification::DS_ALIGN_CENTER);
+    }
+}
+
 //0x52E2E0
 void Zombie::Draw(Graphics* g)
 {
@@ -7849,7 +7974,8 @@ void Zombie::Draw(Graphics* g)
 
     g->ClearClipRect();
 
-    if (mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() && mApp->mShowHealthBar && mHasHead && !IsDeadOrDying() && !mApp->IsWhackAZombieLevel() &&
+    bool aToolkitShowHealth = (gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) != 0;
+    if (mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() && (aToolkitShowHealth || mApp->mShowHealthBar) && mHasHead && !IsDeadOrDying() && !mApp->IsWhackAZombieLevel() &&
         (EffectedByDamage(1U) || EffectedByDamage(2U) || EffectedByDamage(4U) || EffectedByDamage(8U) || EffectedByDamage(129U) && mMindControlled)
         ) {
 
@@ -7878,6 +8004,14 @@ void Zombie::Draw(Graphics* g)
                 HEALTH_POSY += 20;
         }
 
+        if (aToolkitShowHealth)
+        {
+            // 修改器 "显示僵尸血量": 豌豆为单位 + 本体/防具分行 + 3 阶段配色.
+            ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY);
+        }
+        else
+        {
+        // ---- 原版 mShowHealthBar 血条(未开启 TK_CHEAT_SHOW_HEALTH 时保持原样) ----
         g->SetColor(Color(255, 75, 75));
         g->FillRect(HEALTH_POSX, HEALTH_POSY, 50, 5);
 
@@ -7904,6 +8038,7 @@ void Zombie::Draw(Graphics* g)
 
             g->SetColor(Color::Black);
             g->DrawRect(HEALTH_POSX, HEALTH_POSY - 5, 50, 5);
+        }
         }
     }
 

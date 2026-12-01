@@ -24,6 +24,8 @@
 #include "Widget/AchievementsScreen.h"
 #include "ToolTipWidget.h"
 #include "../Sexy.TodLib/FilterEffect.h"
+#include "../Sexy.TodLib/TodCommon.h"
+#include "../Resources.h"
 
 PlantDefinition gPlantDefs[SeedType::NUM_SEED_TYPES] = {  //0x69F2B0
     { SeedType::SEED_PEASHOOTER,        nullptr, ReanimationType::REANIM_PEASHOOTER,    0,  100,    750,    PlantSubClass::SUBCLASS_SHOOTER,    150,    _S("PEASHOOTER") },
@@ -4804,6 +4806,119 @@ void Plant::DrawShadow(Sexy::Graphics* g, float theOffsetX, float theOffsetY)
     }
 }
 
+// ============================================================================
+// PvZ Toolkit 修改器: "显示植物和僵尸血量" (TK_CHEAT_SHOW_HEALTH) - 植物侧
+// 仅在桥接标志位打开时绘制; 关闭时 Plant::Draw 的绘制行为与原版完全一致.
+// ============================================================================
+namespace
+{
+    float ToolkitPlantHealthPercent(int theHealth, int theMaxHealth)
+    {
+        if (theMaxHealth <= 0)
+            return 0.0f;
+
+        float aPercent = (float)theHealth / (float)theMaxHealth;
+        if (aPercent < 0.0f)
+            return 0.0f;
+        if (aPercent > 1.0f)
+            return 1.0f;
+        return aPercent;
+    }
+
+    // 3 阶段配色: > 2/3 绿, > 1/3 黄, 其余红.
+    Color ToolkitPlantHealthColor(float thePercent)
+    {
+        if (thePercent > 2.0f / 3.0f)
+            return Color(75, 255, 75);
+        if (thePercent > 1.0f / 3.0f)
+            return Color(255, 255, 75);
+        return Color(255, 75, 75);
+    }
+
+    // 白字黑描边 (上下左右各偏移 1px 画黑字, 最后画白字).
+    void ToolkitPlantDrawOutlinedText(Graphics* g, const SexyString& theText, int thePosX, int thePosY, DrawStringJustification theJustification)
+    {
+        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        TodDrawString(g, theText, thePosX - 1, thePosY, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX + 1, thePosY, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY - 1, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY + 1, aFont, Color::Black, theJustification);
+        TodDrawString(g, theText, thePosX, thePosY, aFont, Color::White, theJustification);
+    }
+
+    // 40x4 小血条: 暗底 + 阶段色填充 + 黑色边框.
+    void ToolkitPlantDrawHealthBar(Graphics* g, int thePosX, int thePosY, float thePercent, const Color& theFillColor)
+    {
+        g->SetColor(Color(40, 40, 40));
+        g->FillRect(thePosX, thePosY, 40, 4);
+
+        if (thePercent > 0.0f)
+        {
+            g->SetColor(theFillColor);
+            g->FillRect(thePosX, thePosY, (int)(40 * thePercent), 4);
+        }
+
+        g->SetColor(Color::Black);
+        g->DrawRect(thePosX, thePosY, 40, 4);
+    }
+
+    // 植物血量: 数字(mPlantHealth 默认单位) + 小血条.
+    // 同一格可能同时有主体/南瓜头/花盆/睡莲, 分别锚定到四个角, 保证互不遮挡:
+    //   主体 -> 左上, 南瓜头 -> 右上, 花盆 -> 左下, 睡莲 -> 右下.
+    void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g)
+    {
+        if ((gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) == 0)
+            return;
+
+        if (thePlant->mPlantHealth <= 0 || thePlant->mDead || thePlant->mSquished || thePlant->mPlantCol < 0)
+            return;
+
+        Board* aBoard = thePlant->mBoard;
+        if (aBoard == nullptr || aBoard->mApp == nullptr || aBoard->mApp->mGameScene != GameScenes::SCENE_PLAYING)
+            return;
+
+        float aPercent = ToolkitPlantHealthPercent(thePlant->mPlantHealth, thePlant->mPlantMaxHealth);
+        Color aColor = ToolkitPlantHealthColor(aPercent);
+        SexyString aText = StrFormat(_S("%d"), thePlant->mPlantHealth);
+
+        int aTextX = 2;
+        int aTextY = 1;
+        int aBarX = 2;
+        int aBarY = 19;
+        DrawStringJustification aTextJustification = DrawStringJustification::DS_ALIGN_LEFT;
+
+        if (thePlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
+        {
+            // 南瓜头(可与主体同格): 格子右上
+            aTextX = 78;
+            aTextY = 1;
+            aBarX = 78 - 40;
+            aBarY = 25;
+            aTextJustification = DrawStringJustification::DS_ALIGN_RIGHT;
+        }
+        else if (thePlant->mSeedType == SeedType::SEED_FLOWERPOT)
+        {
+            // 花盆(屋顶, 可与主体同格): 格子左下
+            aTextX = 2;
+            aTextY = 58;
+            aBarX = 2;
+            aBarY = 76;
+        }
+        else if (thePlant->mSeedType == SeedType::SEED_LILYPAD)
+        {
+            // 睡莲(水池, 可与主体同格): 格子右下
+            aTextX = 78;
+            aTextY = 58;
+            aBarX = 78 - 40;
+            aBarY = 76;
+            aTextJustification = DrawStringJustification::DS_ALIGN_RIGHT;
+        }
+
+        ToolkitPlantDrawHealthBar(g, aBarX, aBarY, aPercent, aColor);
+        ToolkitPlantDrawOutlinedText(g, aText, aTextX, aTextY, aTextJustification);
+    }
+}
+
 //0x465A90
 void Plant::Draw(Graphics* g)
 {
@@ -5175,7 +5290,8 @@ void Plant::Draw(Graphics* g)
         }
     }
 
-    if (IsInPlay() && !mSquished && mApp->mShowHealthBar && !mApp->IsWallnutBowlingLevel() && mPlantHealth != mPlantMaxHealth /* &&
+    if (IsInPlay() && !mSquished && mApp->mShowHealthBar && !mApp->IsWallnutBowlingLevel() && mPlantHealth != mPlantMaxHealth &&
+        (gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) == 0 /* 修改器血量显示打开时改用增强版, 避免两条血条重叠 */ /* &&
         (mSeedType == SeedType::SEED_WALLNUT || mSeedType == SeedType::SEED_TALLNUT || mSeedType == SeedType::SEED_PUMPKINSHELL || 
             mSeedType == SeedType::SEED_GARLIC)*/) {
         const int HEALTH_Y = PlantDrawHeightOffset(mBoard, this, mSeedType, mPlantCol, mRow) + 10;
@@ -5189,6 +5305,9 @@ void Plant::Draw(Graphics* g)
         g->SetColor(Color::Black);
         g->DrawRect(12, HEALTH_Y, 50, 5);
     }
+
+    // 修改器 "显示植物血量": 数字 + 小血条; 未勾选时该函数直接返回, 不改动原版绘制.
+    ToolkitDrawPlantHealth(this, g);
 }
 
 //0x4660B0

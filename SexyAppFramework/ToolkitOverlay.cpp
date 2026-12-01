@@ -2295,6 +2295,7 @@ namespace
 			{ "隐藏页面", TK_CHEAT_UNLOCK_LIMBO, 0 },
 			{ "罐子透视", TK_CHEAT_SEE_VASE, 0 },
 			{ "清除浓雾", TK_CHEAT_NO_FOG, 0 },
+			{ "显示血量", TK_CHEAT_SHOW_HEALTH, 0 },
 			{ "花肥x10", TK_CHEAT_FERTILIZER, 0 },
 			{ "杀虫剂x10", TK_CHEAT_BUG_SPRAY, 0 },
 			{ "树肥x10", TK_CHEAT_TREE_FOOD, 0 },
