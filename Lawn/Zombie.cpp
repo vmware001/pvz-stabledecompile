@@ -7765,8 +7765,7 @@ void Zombie::DrawButter(Graphics* g, const ZombieDrawPosition& theDrawPos)
 namespace
 {
     // 僵尸血量以一颗豌豆的伤害为单位: 1 颗豌豆 = 20 点伤害.
-    // 只显示"完整的豌豆伤害"数量: 不足一颗豌豆的零头(用户口中的"临界值")不算,
-    // 例如 IZE 里 70 HP 的小鬼僵尸显示 3 (而不是向上取整的 4).
+    // 显示"还需要打多少颗豌豆": 向上取整, 因为哪怕只差 1 点血也要再打一颗豌豆.
     const int TOOLKIT_PEA_DAMAGE = 20;
 
     int ToolkitHealthToPeas(int theHealth)
@@ -7774,7 +7773,21 @@ namespace
         if (theHealth <= 0)
             return 0;
 
-        return theHealth / TOOLKIT_PEA_DAMAGE;
+        return (theHealth + TOOLKIT_PEA_DAMAGE - 1) / TOOLKIT_PEA_DAMAGE;
+    }
+
+    // 僵尸的"临界值": 本体血量低于 mBodyMaxHealth/3 时断头并进入垂死状态, 之后血量会自己掉光,
+    // 玩家不需要再打掉这段血, 所以显示时不计入。
+    // 断头判定是 mBodyHealth < mBodyMaxHealth/3 (整数除法), 因此临界值 = bodyMax/3 - 1:
+    //   普通僵尸 bodyMax=270 -> 89;  IZE 小鬼 bodyMax=70 -> 22。
+    // 不能掉头的僵尸(巨人/冰车/蹦极/投篮车/气球等)没有临界值。
+    int ToolkitZombieCriticalHealth(Zombie* theZombie)
+    {
+        if (theZombie == nullptr || !theZombie->CanLoseBodyParts())
+            return 0;
+
+        int aCritical = theZombie->mBodyMaxHealth / 3 - 1;
+        return aCritical > 0 ? aCritical : 0;
     }
 
     float ToolkitHealthPercent(int theHealth, int theMaxHealth)
@@ -7832,12 +7845,15 @@ namespace
     // - 二类防具(铁门/报纸/梯子等): 画本体行 + 防具行两行, 各自按剩余比例填充和分阶段配色;
     // - 同时有一类+二类防具: 总血量一行 + 防具单独一行;
     // - 没有防具时只画本体一行; 气球等的飞行血算作防具行.
-    // 数字单位是豌豆伤害(向上取整), 两行时合并成 "本体/防具" 画在上面一行的上方, 避免两行数字互相遮挡.
+    // 数字单位是豌豆伤害(向上取整), 并扣掉"临界值"(断头后自动掉的那段血, 玩家不用打),
+    // 两行时合并成 "本体/防具" 画在上面一行的上方, 避免两行数字互相遮挡.
     void ToolkitDrawZombieHealth(Graphics* g, Zombie* theZombie, int thePosX, int thePosY)
     {
         bool aHasHelm = theZombie->mHelmType != HelmType::HELMTYPE_NONE;
         bool aHasShield = theZombie->mShieldType != ShieldType::SHIELDTYPE_NONE;
         bool aHasFlying = theZombie->IsFlying() && theZombie->mFlyingHealth > 0;
+
+        int aCriticalHealth = ToolkitZombieCriticalHealth(theZombie);
 
         int aFlyingHealth = aHasFlying ? theZombie->mFlyingHealth : 0;
         int aFlyingMaxHealth = aHasFlying ? theZombie->mFlyingMaxHealth : 0;
@@ -7863,6 +7879,14 @@ namespace
             float aHelmPercent = theZombie->mHelmMaxHealth > 0 ? theZombie->mHelmHealth / (float)theZombie->mHelmMaxHealth : 1.0f;
             aBodyRowColor = ToolkitHealthStageColor(aHelmPercent);
         }
+
+        // 临界值不算: 断头后自动掉血的那段不计入玩家要打掉的血量.
+        aBodyRowHealth -= aCriticalHealth;
+        aBodyRowMaxHealth -= aCriticalHealth;
+        if (aBodyRowHealth < 0)
+            aBodyRowHealth = 0;
+        if (aBodyRowMaxHealth <= 0)
+            aBodyRowMaxHealth = 1;
 
         float aBodyRowPercent = ToolkitHealthPercent(aBodyRowHealth, aBodyRowMaxHealth);
 
@@ -8023,7 +8047,8 @@ void Zombie::Draw(Graphics* g)
 
         if (aToolkitShowHealth)
         {
-            if (IsDeadOrDying() || !mHasHead)
+            // 断头/死亡阶段, 或本体血量已经进入临界值(临界值不算, 显示 0).
+            if (IsDeadOrDying() || !mHasHead || mBodyHealth <= ToolkitZombieCriticalHealth(this))
             {
                 // 断头死亡: 血量按 0 显示(用户明确要求).
                 ToolkitDrawZombieHealthDead(g, HEALTH_POSX, HEALTH_POSY);
