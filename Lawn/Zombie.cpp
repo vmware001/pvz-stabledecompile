@@ -7790,6 +7790,43 @@ namespace
         return aCritical > 0 ? aCritical : 0;
     }
 
+    // 血条位置修正:
+    // 1. 第 1 路僵尸的条/数字原本会画到草坪上方(盖住卡槽), 夹回草坪范围内;
+    // 2. 同一路两只僵尸靠得很近时血条会叠在一起, 按左右顺序上下错开(每只 26px).
+    // 返回 true 表示上方放不下, 数字要画在血条下方.
+    const int TOOLKIT_HEALTH_BAR_MAX_Y = 575;      // 再往下是底部进度条
+    const int TOOLKIT_HEALTH_STACK_STEP = 26;      // 单行 24px / 两行 30px, 相邻两层不重叠
+    const int TOOLKIT_HEALTH_MAX_X = 800;
+
+    bool ToolkitAdjustZombieHealthPos(Zombie* theZombie, int theTopY, int& thePosX, int& thePosY)
+    {
+        int aOverlapIndex = 0;
+        if (theZombie->mBoard != nullptr)
+        {
+            Zombie* aOther = nullptr;
+            while (theZombie->mBoard->IterateZombies(aOther))
+            {
+                if (aOther == theZombie || aOther->mRow != theZombie->mRow || aOther->mZombieType == ZombieType::ZOMBIE_BOSS)
+                    continue;
+
+                float aDeltaX = aOther->mPosX - theZombie->mPosX;
+                if (aDeltaX > -54.0f && aDeltaX < 54.0f &&
+                    (aDeltaX < 0.0f || (aDeltaX == 0.0f && aOther < theZombie)))
+                    aOverlapIndex++;
+            }
+        }
+
+        int aAbsX = ClampInt(theZombie->mX + thePosX, 2, TOOLKIT_HEALTH_MAX_X - 52);
+        int aBaseY = ClampInt(theZombie->mY + thePosY, theTopY, TOOLKIT_HEALTH_BAR_MAX_Y);
+        bool aStackDown = aBaseY - TOOLKIT_HEALTH_STACK_STEP < theTopY;
+        int aAbsY = aBaseY + (aStackDown ? aOverlapIndex : -aOverlapIndex) * TOOLKIT_HEALTH_STACK_STEP;
+        aAbsY = ClampInt(aAbsY, theTopY, TOOLKIT_HEALTH_BAR_MAX_Y);
+
+        thePosX = aAbsX - theZombie->mX;
+        thePosY = aAbsY - theZombie->mY;
+        return aStackDown;
+    }
+
     float ToolkitHealthPercent(int theHealth, int theMaxHealth)
     {
         if (theMaxHealth <= 0)
@@ -7847,7 +7884,7 @@ namespace
     // - 没有防具时只画本体一行; 气球等的飞行血算作防具行.
     // 数字单位是豌豆伤害(向上取整), 并扣掉"临界值"(断头后自动掉的那段血, 玩家不用打),
     // 两行时合并成 "本体/防具" 画在上面一行的上方, 避免两行数字互相遮挡.
-    void ToolkitDrawZombieHealth(Graphics* g, Zombie* theZombie, int thePosX, int thePosY)
+    void ToolkitDrawZombieHealth(Graphics* g, Zombie* theZombie, int thePosX, int thePosY, bool theTextBelow)
     {
         bool aHasHelm = theZombie->mHelmType != HelmType::HELMTYPE_NONE;
         bool aHasShield = theZombie->mShieldType != ShieldType::SHIELDTYPE_NONE;
@@ -7893,7 +7930,10 @@ namespace
         if (!aDrawShieldRow)
         {
             ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
-            ToolkitDrawOutlinedText(g, StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth)), thePosX + 25, thePosY - 19, DrawStringJustification::DS_ALIGN_CENTER);
+            // TodDrawString 的 Y 是基线, 字形画在 Y 上方; 让数字紧贴血条(间隙约 2px).
+            Font* aFont = Sexy::FONT_BRIANNETOD12;
+            int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 3;
+            ToolkitDrawOutlinedText(g, StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth)), thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
             return;
         }
 
@@ -7903,19 +7943,23 @@ namespace
 
         ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
         ToolkitDrawHealthBar(g, thePosX, thePosY - 6, aShieldPercent, aShieldColor);
+        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 10;
         ToolkitDrawOutlinedText(g, StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth)),
-            thePosX + 25, thePosY - 25, DrawStringJustification::DS_ALIGN_CENTER);
+            thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
     }
 
     // 断头/死亡阶段: 血量已经归零, 但僵尸本体还在播放倒地动画. 此时按用户要求显示 0,
     // 不再显示死亡前的剩余血量.
-    void ToolkitDrawZombieHealthDead(Graphics* g, int thePosX, int thePosY)
+    void ToolkitDrawZombieHealthDead(Graphics* g, int thePosX, int thePosY, bool theTextBelow)
     {
         g->SetColor(Color(110, 25, 25));
         g->FillRect(thePosX, thePosY, 50, 5);
         g->SetColor(Color::Black);
         g->DrawRect(thePosX, thePosY, 50, 5);
-        ToolkitDrawOutlinedText(g, _S("0"), thePosX + 25, thePosY - 19, DrawStringJustification::DS_ALIGN_CENTER);
+        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 3;
+        ToolkitDrawOutlinedText(g, _S("0"), thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
     }
 }
 
@@ -8051,12 +8095,15 @@ void Zombie::Draw(Graphics* g)
             if (IsDeadOrDying() || !mHasHead || mBodyHealth <= ToolkitZombieCriticalHealth(this))
             {
                 // 断头死亡: 血量按 0 显示(用户明确要求).
-                ToolkitDrawZombieHealthDead(g, HEALTH_POSX, HEALTH_POSY);
+                bool aTextBelow = ToolkitAdjustZombieHealthPos(this, 104, HEALTH_POSX, HEALTH_POSY);
+                ToolkitDrawZombieHealthDead(g, HEALTH_POSX, HEALTH_POSY, aTextBelow);
             }
             else
             {
                 // 修改器 "显示僵尸血量": 豌豆为单位 + 本体/防具分行 + 3 阶段配色.
-                ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY);
+                bool aHasShieldRow = mShieldType != ShieldType::SHIELDTYPE_NONE || (IsFlying() && mFlyingHealth > 0);
+                bool aTextBelow = ToolkitAdjustZombieHealthPos(this, aHasShieldRow ? 110 : 104, HEALTH_POSX, HEALTH_POSY);
+                ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY, aTextBelow);
             }
         }
         else
