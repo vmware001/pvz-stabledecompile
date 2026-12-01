@@ -5656,7 +5656,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 	}
 
 	// 黑夜屋顶: 最后兜底一次(火炬无效替换等后续规则可能又改出射手), 保证左侧四列只剩投手/蘑菇,
-	// 整关不允许出现地刺/地刺王, 并且保证至少 4 朵向日葵(与池夜一致).
+	// 整关不允许出现地刺/地刺王. 向日葵数量不在这里处理(已由 IZombieInitLevel() 按原版生成数量定好).
 	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
 	{
 		Plant* aFixPlant = nullptr;
@@ -5689,26 +5689,6 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			aFixPlant->RemoveEffects();
 			aFixPlant->PlantInitialize(aFixPlant->mPlantCol, aFixPlant->mRow, aFixNew, SEED_NONE);
 			IZombieSetupPlant(aFixPlant);
-		}
-
-		int aRoofSunflowerCount = 0;
-		Plant* aRoofSunPlant = nullptr;
-		while (mBoard->IteratePlants(aRoofSunPlant))
-		{
-			if (aRoofSunPlant->mSeedType == SEED_SUNFLOWER && aRoofSunPlant->mPlantCol >= 0)
-				aRoofSunflowerCount++;
-		}
-		Plant* aRoofConvertPlant = nullptr;
-		while (aRoofSunflowerCount < 4 && mBoard->IteratePlants(aRoofConvertPlant))
-		{
-			if (aRoofConvertPlant->mSeedType == SEED_SUNFLOWER || aRoofConvertPlant->mSeedType == SEED_PUMPKINSHELL ||
-				aRoofConvertPlant->mSeedType == SEED_FLOWERPOT || aRoofConvertPlant->mSeedType == SEED_LILYPAD ||
-				aRoofConvertPlant->mPlantCol < 0)
-				continue;
-			aRoofConvertPlant->RemoveEffects();
-			aRoofConvertPlant->PlantInitialize(aRoofConvertPlant->mPlantCol, aRoofConvertPlant->mRow, SEED_SUNFLOWER, SEED_NONE);
-			IZombieSetupPlant(aRoofConvertPlant);
-			aRoofSunflowerCount++;
 		}
 	}
 }
@@ -5947,15 +5927,14 @@ void Challenge::IZombieInitLevel()
 		}
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED)
 			aPuffshroomCount = min(aPuffshroomCount, 5);
-		// 黑夜屋顶: 小喷菇最多 4 棵, 保证向日葵至少 4 朵(8 - 4); 池夜不走这个帽(见下)
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
-			aPuffshroomCount = min(aPuffshroomCount, 4);
 		int aVanillaSunflower = 8 - aPuffshroomCount;
 		int aSunflowerCount = aVanillaSunflower;
-		// 泳池黑夜: 先按原版公式取"向日葵 = 8 - 小喷菇"(小喷菇按关卡公式随机);
+		// 泳池黑夜 / 黑夜屋顶: 先按原版公式取"向日葵 = 8 - 小喷菇"(小喷菇按关卡公式随机);
 		// 原版值 >= 4 就完全保持原版; 只有原版值 < 4 时才改成 50% 4 朵 / 50% 5 朵,
 		// 小喷菇相应变成 4 或 3, 保持"向日葵 + 小喷菇 = 8"与原版总量一致.
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && aVanillaSunflower < 4)
+		// 黑夜关(增强/困难)不在此列, 保持原有设定(小喷菇最多 5).
+		if ((mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && aVanillaSunflower < 4)
 		{
 			aSunflowerCount = 4 + (Rand(100) < 50 ? 1 : 0);
 			aPuffshroomCount = 8 - aSunflowerCount;
