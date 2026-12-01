@@ -7790,41 +7790,77 @@ namespace
         return aCritical > 0 ? aCritical : 0;
     }
 
-    // 血条位置修正:
-    // 1. 第 1 路僵尸的条/数字原本会画到草坪上方(盖住卡槽), 夹回草坪范围内;
-    // 2. 同一路两只僵尸靠得很近时血条会叠在一起, 按左右顺序上下错开(每只 26px).
-    // 返回 true 表示上方放不下, 数字要画在血条下方.
-    const int TOOLKIT_HEALTH_BAR_MAX_Y = 575;      // 再往下是底部进度条
-    const int TOOLKIT_HEALTH_STACK_STEP = 26;      // 单行 24px / 两行 30px, 相邻两层不重叠
-    const int TOOLKIT_HEALTH_MAX_X = 800;
-
-    bool ToolkitAdjustZombieHealthPos(Zombie* theZombie, int theTopY, int& thePosX, int& thePosY)
+    // 原始血条偏移(与原版 HEALTH_POSX/HEALTH_POSY 完全一致), 屏幕位置由全局绘制 pass 统一计算.
+    void ToolkitGetZombieHealthPos(Zombie* theZombie, int& thePosX, int& thePosY)
     {
-        int aOverlapIndex = 0;
-        if (theZombie->mBoard != nullptr)
+        float aScale = theZombie->mScaleZombie;
+        int aPosY = (theZombie->mHelmType != HelmType::HELMTYPE_NONE || theZombie->mZombieType == ZombieType::ZOMBIE_FOOTBALL
+#ifdef _HAS_NEW_GIGA_ZOMBIES
+            || theZombie->mZombieType == ZombieType::ZOMBIE_BLACK_FOOTBALL
+#endif
+            || theZombie->mZombieType == ZombieType::ZOMBIE_DANCER ? -30 : -15) - theZombie->mAltitude + (int)((1.0f - aScale) * 120);
+        int aPosX = theZombie->IsWalkingBackwards() ? -25 + 80 : 25;
+        if (theZombie->mZombiePhase == ZombiePhase::PHASE_BALLOON_WALKING || theZombie->mZombieType == ZombieType::ZOMBIE_IMP)
+            aPosY += 40;
+        if (theZombie->mZombieType == ZombieType::ZOMBIE_GARGANTUAR || theZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR)
+            aPosY -= 60;
+        if (theZombie->mInPool && theZombie->mZombieType == ZombieType::ZOMBIE_SNORKEL)
         {
-            Zombie* aOther = nullptr;
-            while (theZombie->mBoard->IterateZombies(aOther))
-            {
-                if (aOther == theZombie || aOther->mRow != theZombie->mRow || aOther->mZombieType == ZombieType::ZOMBIE_BOSS)
-                    continue;
+            aPosY += 40;
+            aPosX -= 20;
 
-                float aDeltaX = aOther->mPosX - theZombie->mPosX;
-                if (aDeltaX > -54.0f && aDeltaX < 54.0f &&
-                    (aDeltaX < 0.0f || (aDeltaX == 0.0f && aOther < theZombie)))
-                    aOverlapIndex++;
-            }
+            if (theZombie->mZombiePhase == ZombiePhase::PHASE_SNORKEL_WALKING_IN_POOL ||
+                theZombie->mZombiePhase == ZombiePhase::PHASE_SNORKEL_DOWN_FROM_EAT)
+                aPosY += 40;
+
+            if (theZombie->mZombiePhase == ZombiePhase::PHASE_SNORKEL_WALKING_IN_POOL ||
+                theZombie->mZombiePhase == ZombiePhase::PHASE_SNORKEL_EATING_IN_POOL ||
+                theZombie->mZombiePhase == ZombiePhase::PHASE_SNORKEL_UP_TO_EAT)
+                aPosY += 20;
         }
 
-        int aAbsX = ClampInt(theZombie->mX + thePosX, 2, TOOLKIT_HEALTH_MAX_X - 52);
-        int aBaseY = ClampInt(theZombie->mY + thePosY, theTopY, TOOLKIT_HEALTH_BAR_MAX_Y);
-        bool aStackDown = aBaseY - TOOLKIT_HEALTH_STACK_STEP < theTopY;
-        int aAbsY = aBaseY + (aStackDown ? aOverlapIndex : -aOverlapIndex) * TOOLKIT_HEALTH_STACK_STEP;
-        aAbsY = ClampInt(aAbsY, theTopY, TOOLKIT_HEALTH_BAR_MAX_Y);
+        thePosX = aPosX;
+        thePosY = aPosY;
+    }
 
-        thePosX = aAbsX - theZombie->mX;
-        thePosY = aAbsY - theZombie->mY;
-        return aStackDown;
+    // 与 ToolkitDrawZombieHealth 内部完全一致的显示文本(全局布局测宽用).
+    void ToolkitGetZombieHealthDisplayText(Zombie* theZombie, bool& theDead, bool& theShieldRow, SexyString& theText)
+    {
+        theDead = theZombie->IsDeadOrDying() || !theZombie->mHasHead ||
+            theZombie->mBodyHealth <= ToolkitZombieCriticalHealth(theZombie);
+        theShieldRow = false;
+        if (theDead)
+        {
+            theText = _S("0");
+            return;
+        }
+
+        bool aHasHelm = theZombie->mHelmType != HelmType::HELMTYPE_NONE;
+        bool aHasShield = theZombie->mShieldType != ShieldType::SHIELDTYPE_NONE;
+        bool aHasFlying = theZombie->IsFlying() && theZombie->mFlyingHealth > 0;
+        int aCriticalHealth = ToolkitZombieCriticalHealth(theZombie);
+
+        int aFlyingHealth = aHasFlying ? theZombie->mFlyingHealth : 0;
+        int aFlyingMaxHealth = aHasFlying ? theZombie->mFlyingMaxHealth : 0;
+        int aShieldHealth = (aHasShield ? theZombie->mShieldHealth : 0) + aFlyingHealth;
+        int aShieldMaxHealth = (aHasShield ? theZombie->mShieldMaxHealth : 0) + aFlyingMaxHealth;
+        theShieldRow = (aHasShield || aHasFlying) && aShieldMaxHealth > 0;
+
+        int aBodyRowHealth = theZombie->mBodyHealth;
+        if (aHasHelm)
+        {
+            aBodyRowHealth += theZombie->mHelmHealth;
+            if (!theShieldRow)
+                aBodyRowHealth += aFlyingHealth;
+        }
+        aBodyRowHealth -= aCriticalHealth;
+        if (aBodyRowHealth < 0)
+            aBodyRowHealth = 0;
+
+        if (theShieldRow)
+            theText = StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth));
+        else
+            theText = StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth));
     }
 
     float ToolkitHealthPercent(int theHealth, int theMaxHealth)
@@ -8056,66 +8092,25 @@ void Zombie::Draw(Graphics* g)
     g->ClearClipRect();
 
     bool aToolkitShowHealth = (gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) != 0;
-    // 修改器血量显示: 断头/死亡阶段的僵尸也要显示(血量 0), 因此不再要求 mHasHead 且不排除 IsDeadOrDying;
-    // 原版 mShowHealthBar 的条件保持原样(mHasHead + 非死亡).
-    if (mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() &&
-        (aToolkitShowHealth || (mApp->mShowHealthBar && mHasHead && !IsDeadOrDying())) &&
+    // 修改器"显示血量"移到 Board::Draw 末尾统一绘制(最顶层 + 全局避让, 不会被别的僵尸图层盖住),
+    // 这里只保留原版 mShowHealthBar 的绘制, 且 TK 打开时不再重复画原版血条.
+    if (!aToolkitShowHealth && mZombieType != ZombieType::ZOMBIE_BOSS && IsOnBoard() &&
+        mApp->mShowHealthBar && mHasHead && !IsDeadOrDying() &&
         !mApp->IsWhackAZombieLevel() &&
         (EffectedByDamage(1U) || EffectedByDamage(2U) || EffectedByDamage(4U) || EffectedByDamage(8U) || EffectedByDamage(129U) && mMindControlled)
         ) {
 
-        float aScale = mScaleZombie;
-        //if (mZombieType == ZombieType::ZOMBIE_DANCER || mZombieType == ZombieType::ZOMBIE_BACKUP_DANCER)    aScale *= 1.25f;
-        int HEALTH_POSY = (mHelmType != HelmType::HELMTYPE_NONE || mZombieType == ZombieType::ZOMBIE_FOOTBALL 
-#ifdef _HAS_NEW_GIGA_ZOMBIES
-            || mZombieType == ZombieType::ZOMBIE_BLACK_FOOTBALL 
-#endif
-            || mZombieType == ZombieType::ZOMBIE_DANCER ? -30 : -15) - mAltitude + (int)((1.0f - aScale) * 120);
-        int HEALTH_POSX = IsWalkingBackwards() ? -25 + 80 : 25;
-        if (mZombiePhase == ZombiePhase::PHASE_BALLOON_WALKING || mZombieType == ZombieType::ZOMBIE_IMP) HEALTH_POSY += 40;
-        if (mZombieType == ZombieType::ZOMBIE_GARGANTUAR || mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR) HEALTH_POSY -= 60;
-        if (mInPool && mZombieType == ZombieType::ZOMBIE_SNORKEL)
-        {
-            HEALTH_POSY += 40;
-            HEALTH_POSX -= 20;
+        int HEALTH_POSX = 0;
+        int HEALTH_POSY = 0;
+        ToolkitGetZombieHealthPos(this, HEALTH_POSX, HEALTH_POSY);
 
-            if (mZombiePhase == ZombiePhase::PHASE_SNORKEL_WALKING_IN_POOL ||
-                mZombiePhase == ZombiePhase::PHASE_SNORKEL_DOWN_FROM_EAT)
-                HEALTH_POSY += 40;
-
-            if (mZombiePhase == ZombiePhase::PHASE_SNORKEL_WALKING_IN_POOL ||
-                mZombiePhase == ZombiePhase::PHASE_SNORKEL_EATING_IN_POOL ||
-                mZombiePhase == ZombiePhase::PHASE_SNORKEL_UP_TO_EAT )   
-                HEALTH_POSY += 20;
-        }
-
-        if (aToolkitShowHealth)
-        {
-            // 断头/死亡阶段, 或本体血量已经进入临界值(临界值不算, 显示 0).
-            if (IsDeadOrDying() || !mHasHead || mBodyHealth <= ToolkitZombieCriticalHealth(this))
-            {
-                // 断头死亡: 血量按 0 显示(用户明确要求).
-                bool aTextBelow = ToolkitAdjustZombieHealthPos(this, 104, HEALTH_POSX, HEALTH_POSY);
-                ToolkitDrawZombieHealthDead(g, HEALTH_POSX, HEALTH_POSY, aTextBelow);
-            }
-            else
-            {
-                // 修改器 "显示僵尸血量": 豌豆为单位 + 本体/防具分行 + 3 阶段配色.
-                bool aHasShieldRow = mShieldType != ShieldType::SHIELDTYPE_NONE || (IsFlying() && mFlyingHealth > 0);
-                bool aTextBelow = ToolkitAdjustZombieHealthPos(this, aHasShieldRow ? 110 : 104, HEALTH_POSX, HEALTH_POSY);
-                ToolkitDrawZombieHealth(g, this, HEALTH_POSX, HEALTH_POSY, aTextBelow);
-            }
-        }
-        else
-        {
         // ---- 原版 mShowHealthBar 血条(未开启 TK_CHEAT_SHOW_HEALTH 时保持原样) ----
         g->SetColor(Color(255, 75, 75));
         g->FillRect(HEALTH_POSX, HEALTH_POSY, 50, 5);
 
         g->SetColor(Color(255, 255, 75));
 
-        float HP_OFFSET = mBodyMaxHealth / 3.0f; 
-
+        float HP_OFFSET = mBodyMaxHealth / 3.0f;
         if (!CanLoseBodyParts()) HP_OFFSET = 0;
 
         float HPpercent = (mBodyHealth + mHelmHealth - HP_OFFSET) / (float)(mBodyMaxHealth + mHelmMaxHealth - HP_OFFSET);
@@ -8128,7 +8123,7 @@ void Zombie::Draw(Graphics* g)
         {
             g->SetColor(Color(255, 75, 75));
             g->FillRect(HEALTH_POSX, HEALTH_POSY - 5, 50, 5);
-  
+
             g->SetColor(Color(75, 75, 255));
             float ShieldPercent = (mShieldHealth + mFlyingHealth) / (float)(mShieldMaxHealth + mFlyingMaxHealth);
             g->FillRect(HEALTH_POSX, HEALTH_POSY - 5, (int)(50 * ShieldPercent), 5);
@@ -8136,9 +8131,7 @@ void Zombie::Draw(Graphics* g)
             g->SetColor(Color::Black);
             g->DrawRect(HEALTH_POSX, HEALTH_POSY - 5, 50, 5);
         }
-        }
     }
-
     if (mZombatarTidbitID != REANIMATIONID_NULL)
     {
         Reanimation* aReanim = mApp->ReanimationTryToGet(mZombatarTidbitID);
@@ -8181,6 +8174,239 @@ void Zombie::Draw(Graphics* g)
     }
 }
 
+// ============================================================================
+// 修改器"显示僵尸血量"的全局绘制 pass (由 Board::Draw 在所有游戏对象之后调用一次):
+// 1. 画在最顶层, 不会被别的僵尸/植物/粒子的图层覆盖;
+// 2. 统一做避让: 每个"血条+数字"矩形与已放置的矩形都不重叠(优先上下错开, 再左右平移).
+// ============================================================================
+namespace
+{
+    struct ToolkitHealthRect
+    {
+        int mLeft;
+        int mTop;
+        int mRight;
+        int mBottom;
+    };
+
+    bool ToolkitHealthRectsOverlap(const ToolkitHealthRect& theA, const ToolkitHealthRect& theB)
+    {
+        return theA.mLeft < theB.mRight && theB.mLeft < theA.mRight &&
+            theA.mTop < theB.mBottom && theB.mTop < theA.mBottom;
+    }
+
+    void ToolkitMakeHealthRect(int theX, int theY, bool theDead, bool theShieldRow, bool theTextBelow,
+        int theTextWidth, int theFontAscent, int theFontHeight, ToolkitHealthRect& theRect)
+    {
+        bool aTwoRows = !theDead && theShieldRow;
+        int aBarTop = theY - (aTwoRows ? 6 : 0);
+        int aBarBottom = theY + 5;
+
+        int aTextLeft = theX + 25 - (theTextWidth + 1) / 2 - 1;
+        int aTextRight = theX + 25 + (theTextWidth + 1) / 2 + 1;
+
+        theRect.mLeft = theX < aTextLeft ? theX : aTextLeft;
+        theRect.mRight = theX + 50 > aTextRight ? theX + 50 : aTextRight;
+
+        if (theTextBelow)
+        {
+            theRect.mTop = aBarTop;
+            theRect.mBottom = theY + 6 + theFontHeight;
+        }
+        else
+        {
+            int aTextBaseline = theY - (aTwoRows ? 10 : 3);
+            theRect.mTop = aTextBaseline - theFontAscent;
+            theRect.mBottom = aBarBottom;
+        }
+    }
+}
+
+void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
+{
+    if (g == nullptr || theBoard == nullptr || theBoard->mApp == nullptr)
+        return;
+    if ((gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) == 0)
+        return;
+    if (theBoard->mApp->mGameScene != GameScenes::SCENE_PLAYING)
+        return;
+    if (theBoard->mApp->IsWhackAZombieLevel())
+        return;
+
+    const int aLawnTop = 104;       // 卡槽下沿, 再往上会盖住卡槽
+    const int aLawnBottom = 580;    // 底部进度条上沿
+    const int aStepY = 26;          // 单行/两行血条+数字的总高度都 <= 26, 相邻两层不重叠
+    const int aStepX = 54;          // 左右平移一步超过血条宽度
+    const int MAX_LABELS = 512;
+    const int MAX_SLOTS = MAX_LABELS;
+
+    struct ToolkitHealthLabel
+    {
+        Zombie* mZombie;
+        int mX;
+        int mY;
+        int mTextWidth;
+        bool mDead;
+        bool mShieldRow;
+        int mSortRow;
+        int mSortX;
+    };
+
+    ToolkitHealthLabel aLabels[MAX_LABELS];
+    int aLabelCount = 0;
+
+    Font* aFont = Sexy::FONT_BRIANNETOD12;
+    int aFontAscent = aFont->GetAscent();
+    int aFontHeight = aFont->GetHeight();
+
+    Zombie* aZombie = nullptr;
+    while (aLabelCount < MAX_LABELS && theBoard->IterateZombies(aZombie))
+    {
+        if (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS || !aZombie->IsOnBoard())
+            continue;
+        if (aZombie->mZombieHeight == ZombieHeight::HEIGHT_GETTING_BUNGEE_DROPPED)
+            continue;
+        // 压扁的尸体在 Zombie::Draw 里提前 return(只画压扁快照), 不显示血量.
+        if (aZombie->mSquished)
+            continue;
+        if (aZombie->mX < -75 || aZombie->mX > 825)
+            continue;
+        if (!(aZombie->EffectedByDamage(1U) || aZombie->EffectedByDamage(2U) || aZombie->EffectedByDamage(4U) ||
+            aZombie->EffectedByDamage(8U) || (aZombie->EffectedByDamage(129U) && aZombie->mMindControlled)))
+            continue;
+
+        int aPosX = 0;
+        int aPosY = 0;
+        ToolkitGetZombieHealthPos(aZombie, aPosX, aPosY);
+
+        bool aDead = false;
+        bool aShieldRow = false;
+        SexyString aText;
+        ToolkitGetZombieHealthDisplayText(aZombie, aDead, aShieldRow, aText);
+
+        ToolkitHealthLabel& aLabel = aLabels[aLabelCount++];
+        aLabel.mZombie = aZombie;
+        aLabel.mX = aZombie->mX + aPosX;
+        aLabel.mY = aZombie->mY + aPosY;
+        aLabel.mTextWidth = aFont->StringWidth(aText);
+        aLabel.mDead = aDead;
+        aLabel.mShieldRow = aShieldRow;
+        aLabel.mSortRow = aZombie->mRow;
+        aLabel.mSortX = aZombie->mX;
+    }
+
+    // 按行、再按横向位置排序, 保证同一行从前往后依次占位, 布局逐帧稳定.
+    for (int i = 1; i < aLabelCount; i++)
+    {
+        ToolkitHealthLabel aKey = aLabels[i];
+        int j = i - 1;
+        while (j >= 0 && (aLabels[j].mSortRow > aKey.mSortRow ||
+            (aLabels[j].mSortRow == aKey.mSortRow && aLabels[j].mSortX > aKey.mSortX)))
+        {
+            aLabels[j + 1] = aLabels[j];
+            j--;
+        }
+        aLabels[j + 1] = aKey;
+    }
+
+    ToolkitHealthRect aPlaced[MAX_SLOTS];
+    int aPlacedCount = 0;
+
+    g->PushState();
+    g->ClearClipRect();
+    g->SetLinearBlend(true);
+
+    for (int i = 0; i < aLabelCount; i++)
+    {
+        ToolkitHealthLabel& aLabel = aLabels[i];
+
+        int aHalfText = (aLabel.mTextWidth + 1) / 2 + 1;
+        int aHalfWidth = aHalfText > 26 ? aHalfText : 26;
+        int aCenterX = aLabel.mX + 25;
+        aCenterX = ClampInt(aCenterX, 2 + aHalfWidth, 798 - aHalfWidth);
+        int aX = aCenterX - 25;
+        int aBaseY = ClampInt(aLabel.mY, aLawnTop + 8, aLawnBottom - 8);
+
+        bool aPlacedOk = false;
+        for (int aSide = 0; aSide < 2 && !aPlacedOk; aSide++)
+        {
+            bool aTextBelow = (aSide == 1);
+            for (int aIndex = 0; aIndex < 13 && !aPlacedOk; aIndex++)
+            {
+                int aShift = ((aIndex + 1) / 2) * aStepY * ((aIndex & 1) ? 1 : -1);
+                ToolkitHealthRect aRect;
+                ToolkitMakeHealthRect(aX, aBaseY + aShift, aLabel.mDead, aLabel.mShieldRow, aTextBelow,
+                    aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
+                if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
+                    continue;
+
+                bool aOverlapped = false;
+                for (int j = 0; j < aPlacedCount; j++)
+                {
+                    if (ToolkitHealthRectsOverlap(aRect, aPlaced[j]))
+                    {
+                        aOverlapped = true;
+                        break;
+                    }
+                }
+                if (aOverlapped)
+                    continue;
+
+                aPlaced[aPlacedCount++] = aRect;
+                aPlacedOk = true;
+
+                if (aLabel.mDead)
+                    ToolkitDrawZombieHealthDead(g, aX, aBaseY + aShift, aTextBelow);
+                else
+                    ToolkitDrawZombieHealth(g, aLabel.mZombie, aX, aBaseY + aShift, aTextBelow);
+            }
+        }
+
+        if (!aPlacedOk)
+        {
+            // 极端拥挤时: 左右平移再试.
+            for (int aDxIndex = 1; aDxIndex <= 3 && !aPlacedOk; aDxIndex++)
+            {
+                for (int aSign = -1; aSign <= 1 && !aPlacedOk; aSign += 2)
+                {
+                    int aShiftedX = ClampInt(aLabel.mX + 25 + aSign * aDxIndex * aStepX, 2 + aHalfWidth, 798 - aHalfWidth) - 25;
+                    for (int aSide = 0; aSide < 2 && !aPlacedOk; aSide++)
+                    {
+                        bool aTextBelow = (aSide == 1);
+                        for (int aIndex = 0; aIndex < 13 && !aPlacedOk; aIndex++)
+                        {
+                            int aShift = ((aIndex + 1) / 2) * aStepY * ((aIndex & 1) ? 1 : -1);
+                            ToolkitHealthRect aRect;
+                            ToolkitMakeHealthRect(aShiftedX, aBaseY + aShift, aLabel.mDead, aLabel.mShieldRow, aTextBelow,
+                                aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
+                            if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
+                                continue;
+                            bool aOverlapped = false;
+                            for (int j = 0; j < aPlacedCount; j++)
+                            {
+                                if (ToolkitHealthRectsOverlap(aRect, aPlaced[j]))
+                                {
+                                    aOverlapped = true;
+                                    break;
+                                }
+                            }
+                            if (aOverlapped)
+                                continue;
+                            aPlaced[aPlacedCount++] = aRect;
+                            aPlacedOk = true;
+                            if (aLabel.mDead)
+                                ToolkitDrawZombieHealthDead(g, aShiftedX, aBaseY + aShift, aTextBelow);
+                            else
+                                ToolkitDrawZombieHealth(g, aLabel.mZombie, aShiftedX, aBaseY + aShift, aTextBelow);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    g->PopState();
+}
 // ============================================================================
 // 泳池黑夜: 给没有 Zombie_duckytube 轨道的僵尸补画鸭子救生圈
 // (IZ_POOL_NIGHT_DUCKYTUBE_BEGIN / 回滚时整段删除即可恢复原状)

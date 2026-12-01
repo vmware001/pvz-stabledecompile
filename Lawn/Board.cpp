@@ -37,6 +37,9 @@
 #include "Widget/AchievementsScreen.h"
 #include "../Sexy.TodLib/Definition.h"
 
+// 修改器"显示僵尸血量": 在所有游戏对象之后统一绘制(最顶层 + 全局避让), 定义在 Zombie.cpp.
+extern void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard);
+
 #if defined(__SSE__) || defined(__x86_64__) || defined(_M_X64) || defined(_M_IX86_FP)
 #include <immintrin.h>
 #endif 
@@ -9742,6 +9745,8 @@ void Board::Draw(Graphics* g)
 	mDrawCount++;
 	g->Translate(mApp->mDDInterface->mWideScreenOffsetX, mApp->mDDInterface->mWideScreenOffsetY);
 	DrawGameObjects(g);
+	// 修改器"显示血量": 所有对象画完之后再画血条/数字, 保证在最顶层且不会被别的僵尸图层盖住.
+	ToolkitDrawAllZombieHealth(g, this);
 	g->PopState();
 }
 
