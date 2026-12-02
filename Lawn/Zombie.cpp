@@ -9319,11 +9319,15 @@ void Zombie::PoolSplash(bool theInToPoolSound)
 // 在这个模式下允许它们入水, 它们就能正常啃水上的植物.
 bool Zombie::ZombieTypeCanGoInPoolInIZombiePoolNight(ZombieType theZombieType)
 {
-    // 矿工/跳跳/冰车/巨人/投篮车/舞王/扶梯/橄榄球/读报/雪人/小丑/伴舞一律按"水路非法"处理(直接淹死)
+    // 矿工/跳跳/冰车/投篮车/舞王/扶梯/橄榄球/读报/雪人/小丑/伴舞一律按"水路非法"处理(直接淹死)
+    // 巨人/红眼巨人(2026-12-02 用户要求): 允许入水 -> CheckForPool 会把它们沉进水里
+    // (mInPool + HEIGHT_IN_TO_POOL, 水面裁掉下半身), 而不是站在水面上走.
     return theZombieType == ZombieType::ZOMBIE_IMP ||
         theZombieType == ZombieType::ZOMBIE_POLEVAULTER ||
         theZombieType == ZombieType::ZOMBIE_SQUASH_HEAD ||
-        theZombieType == ZombieType::ZOMBIE_DOOR;
+        theZombieType == ZombieType::ZOMBIE_DOOR ||
+        theZombieType == ZombieType::ZOMBIE_GARGANTUAR ||
+        theZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR;
 }
 
 void Zombie::CheckForPool()
