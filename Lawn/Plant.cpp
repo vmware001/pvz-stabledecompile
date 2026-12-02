@@ -23,6 +23,7 @@
 #include "../Sexy.TodLib/TodStringFile.h"
 #include "Widget/AchievementsScreen.h"
 #include "ToolTipWidget.h"
+#include "../SexyAppFramework/WidgetManager.h"
 #include "../Sexy.TodLib/FilterEffect.h"
 #include "../Sexy.TodLib/TodCommon.h"
 #include "../Resources.h"
@@ -4865,7 +4866,7 @@ namespace
     // 植物血量: 数字(mPlantHealth 默认单位) + 小血条.
     // 同一格可能同时有主体/南瓜头/花盆/睡莲, 分别锚定到四个角, 保证互不遮挡:
     //   主体 -> 左上, 南瓜头 -> 右上, 花盆 -> 左下, 睡莲 -> 右下.
-    void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g)
+    void ToolkitDrawPlantHealthInternal(Plant* thePlant, Graphics* g)
     {
         if ((gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) == 0)
             return;
@@ -4873,12 +4874,18 @@ namespace
         if (thePlant->mPlantHealth <= 0 || thePlant->mDead || thePlant->mSquished || thePlant->mPlantCol < 0)
             return;
 
-        // 满血植物不显示血量(用户要求): 只有掉过血才显示数字和血条.
-        if (thePlant->mPlantMaxHealth <= 0 || thePlant->mPlantHealth >= thePlant->mPlantMaxHealth)
+        if (thePlant->mPlantMaxHealth <= 0)
             return;
 
         Board* aBoard = thePlant->mBoard;
         if (aBoard == nullptr || aBoard->mApp == nullptr || aBoard->mApp->mGameScene != GameScenes::SCENE_PLAYING)
+            return;
+        // 用户要求: 只在鼠标指着这棵植物时显示数字和血条, 移开就隐藏(满血植物也显示).
+        if (aBoard->mApp->mWidgetManager == nullptr)
+            return;
+        int aMouseX = aBoard->mApp->mWidgetManager->mLastMouseX - aBoard->mX - aBoard->mApp->mDDInterface->mWideScreenOffsetX;
+        int aMouseY = aBoard->mApp->mWidgetManager->mLastMouseY - aBoard->mY - aBoard->mApp->mDDInterface->mWideScreenOffsetY;
+        if (!thePlant->GetPlantRect().Contains(aMouseX, aMouseY))
             return;
 
         float aPercent = ToolkitPlantHealthPercent(thePlant->mPlantHealth, thePlant->mPlantMaxHealth);
@@ -4921,6 +4928,12 @@ namespace
         ToolkitPlantDrawHealthBar(g, aBarX, aBarY, aPercent, aColor);
         ToolkitPlantDrawOutlinedText(g, aText, aTextX, aTextY, aTextJustification);
     }
+}
+
+// 植物血量: 由 Board::Draw 末尾的全局绘制 pass 在鼠标指着的植物上绘制(画在最顶层, 不会被僵尸盖住).
+void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g)
+{
+    ToolkitDrawPlantHealthInternal(thePlant, g);
 }
 
 //0x465A90
@@ -5310,8 +5323,7 @@ void Plant::Draw(Graphics* g)
         g->DrawRect(12, HEALTH_Y, 50, 5);
     }
 
-    // 修改器 "显示植物血量": 数字 + 小血条; 未勾选时该函数直接返回, 不改动原版绘制.
-    ToolkitDrawPlantHealth(this, g);
+    // 修改器 "显示植物血量" 改由 Board::Draw 末尾的全局 pass 绘制(最顶层, 跟随鼠标).
 }
 
 //0x4660B0

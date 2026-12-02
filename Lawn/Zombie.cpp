@@ -20,6 +20,10 @@
 #include "../Sexy.TodLib/EffectSystem.h"
 #include "../Sexy.TodLib/Definition.h"
 #include "System/ReanimationLawn.h"
+#include "../SexyAppFramework/WidgetManager.h"
+
+// 植物血量(在 Plant.cpp): 由本文件的全局绘制 pass 在鼠标指着的植物上画, 保证在最顶层.
+extern void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g);
 
 ZombieDefinition gZombieDefs[NUM_ZOMBIE_TYPES] = {  //0x69DA80
     { ZOMBIE_NORMAL,            REANIM_ZOMBIE,              1,      1,      1,      4000,   _S("ZOMBIE") },
@@ -8239,6 +8243,49 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         return;
     if (theBoard->mApp->IsWhackAZombieLevel())
         return;
+    // 用户要求: 血量只在鼠标指着僵尸/植物时显示(指到僵尸身体任意位置都算),
+    // 指在植物上时同时显示该植物和该格的僵尸; 多个僵尸重叠在鼠标下时按"头顶往下叠"的规则显示.
+    WidgetManager* aWidgetManager = theBoard->mApp->mWidgetManager;
+    if (aWidgetManager == nullptr)
+        return;
+    int aMouseX = aWidgetManager->mLastMouseX - theBoard->mX - theBoard->mApp->mDDInterface->mWideScreenOffsetX;
+    int aMouseY = aWidgetManager->mLastMouseY - theBoard->mY - theBoard->mApp->mDDInterface->mWideScreenOffsetY;
+
+    struct ToolkitHoverCell
+    {
+        int mRow;
+        int mCol;
+    };
+    const int MAX_HOVER_CELLS = 8;
+    ToolkitHoverCell aHoverCells[MAX_HOVER_CELLS];
+    int aHoverCellCount = 0;
+    Plant* aHoverPlants[MAX_HOVER_CELLS];
+    int aHoverPlantCount = 0;
+    Plant* aHoverPlant = nullptr;
+    while (aHoverCellCount < MAX_HOVER_CELLS && theBoard->IteratePlants(aHoverPlant))
+    {
+        if (aHoverPlant->mDead || aHoverPlant->mSquished || aHoverPlant->mPlantCol < 0)
+            continue;
+        if (!aHoverPlant->GetPlantRect().Contains(aMouseX, aMouseY))
+            continue;
+
+        bool aExists = false;
+        for (int h = 0; h < aHoverCellCount; h++)
+        {
+            if (aHoverCells[h].mRow == aHoverPlant->mRow && aHoverCells[h].mCol == aHoverPlant->mPlantCol)
+            {
+                aExists = true;
+                break;
+            }
+        }
+        aHoverPlants[aHoverPlantCount++] = aHoverPlant;
+        if (!aExists)
+        {
+            aHoverCells[aHoverCellCount].mRow = aHoverPlant->mRow;
+            aHoverCells[aHoverCellCount].mCol = aHoverPlant->mPlantCol;
+            aHoverCellCount++;
+        }
+    }
 
     const int aLawnTop = 104;       // 卡槽下沿, 再往上会盖住卡槽
     const int aLawnBottom = 580;    // 底部进度条上沿
@@ -8257,6 +8304,7 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         bool mShieldRow;
         int mSortRow;
         int mSortX;
+        int mRenderOrder;
     };
 
     ToolkitHealthLabel aLabels[MAX_LABELS];
@@ -8281,6 +8329,25 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         if (!(aZombie->EffectedByDamage(1U) || aZombie->EffectedByDamage(2U) || aZombie->EffectedByDamage(4U) ||
             aZombie->EffectedByDamage(8U) || (aZombie->EffectedByDamage(129U) && aZombie->mMindControlled)))
             continue;
+        // 只显示鼠标指着的僵尸: 指到身体任意位置, 或者鼠标指在它所在格的植物上.
+        // 判定范围比攻击框稍微放大一点, 指到身体边缘/头顶也算指中(用户要求整只僵尸都算).
+        Rect aBodyRect = aZombie->GetZombieRect();
+        Rect aHoverRect(aBodyRect.mX - 12, aBodyRect.mY - 12, aBodyRect.mWidth + 24, aBodyRect.mHeight + 24);
+        bool aHovered = aHoverRect.Contains(aMouseX, aMouseY);
+        if (!aHovered && aHoverCellCount > 0)
+        {
+            int aZombieCol = theBoard->PixelToGridXKeepOnBoard((int)(aZombie->mX + 20.0f), (int)aZombie->mY);
+            for (int h = 0; h < aHoverCellCount; h++)
+            {
+                if (aHoverCells[h].mRow == aZombie->mRow && aHoverCells[h].mCol == aZombieCol)
+                {
+                    aHovered = true;
+                    break;
+                }
+            }
+        }
+        if (!aHovered)
+            continue;
 
         int aPosX = 0;
         int aPosY = 0;
@@ -8300,15 +8367,17 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         aLabel.mShieldRow = aShieldRow;
         aLabel.mSortRow = aZombie->mRow;
         aLabel.mSortX = aZombie->mX;
+        aLabel.mRenderOrder = aZombie->mRenderOrder;
     }
 
-    // 按行、再按横向位置排序, 保证同一行从前往后依次占位, 布局逐帧稳定.
+    // 排序方式与 Board::DrawGameObjects 一致(先 mZPos 再对象地址); 下面绘制占位时从最后绘制的僵尸开始,
+    // 也就是"画在最顶层的僵尸"优先占位: 它的血量放在自己头顶, 同格/重叠的其它僵尸依次往下叠.
     for (int i = 1; i < aLabelCount; i++)
     {
         ToolkitHealthLabel aKey = aLabels[i];
         int j = i - 1;
-        while (j >= 0 && (aLabels[j].mSortRow > aKey.mSortRow ||
-            (aLabels[j].mSortRow == aKey.mSortRow && aLabels[j].mSortX > aKey.mSortX)))
+        while (j >= 0 && (aLabels[j].mRenderOrder > aKey.mRenderOrder ||
+            (aLabels[j].mRenderOrder == aKey.mRenderOrder && aLabels[j].mZombie > aKey.mZombie)))
         {
             aLabels[j + 1] = aLabels[j];
             j--;
@@ -8323,7 +8392,9 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
     g->ClearClipRect();
     g->SetLinearBlend(true);
 
-    for (int i = 0; i < aLabelCount; i++)
+    // 从"最后绘制(最顶层)"的僵尸开始占位: 顶层僵尸的血量优先放在它自己的头顶;
+    // 同一格/位置重叠时, 其它僵尸的血量从头顶位置依次往下叠, 保证顶层僵尸的血量显示在最上方.
+    for (int i = aLabelCount - 1; i >= 0; i--)
     {
         ToolkitHealthLabel& aLabel = aLabels[i];
 
@@ -8335,81 +8406,117 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         int aBaseY = ClampInt(aLabel.mY, aLawnTop + 8, aLawnBottom - 8);
 
         bool aPlacedOk = false;
-        for (int aSide = 0; aSide < 2 && !aPlacedOk; aSide++)
+        int aDrawX = aX;
+        int aDrawY = aBaseY;
+
+        // 1. 优先僵尸头顶位置; 被占用时就一路往下让(从头往下方写).
+        for (int aStep = 0; aStep <= 20 && !aPlacedOk; aStep++)
         {
-            bool aTextBelow = (aSide == 1);
-            for (int aIndex = 0; aIndex < 13 && !aPlacedOk; aIndex++)
+            int aY = aBaseY + aStep * aStepY;
+            ToolkitHealthRect aRect;
+            ToolkitMakeHealthRect(aX, aY, aLabel.mDead, aLabel.mShieldRow, false,
+                aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
+            if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
+                continue;
+
+            bool aOverlapped = false;
+            for (int k = 0; k < aPlacedCount; k++)
             {
-                int aShift = ((aIndex + 1) / 2) * aStepY * ((aIndex & 1) ? 1 : -1);
-                ToolkitHealthRect aRect;
-                ToolkitMakeHealthRect(aX, aBaseY + aShift, aLabel.mDead, aLabel.mShieldRow, aTextBelow,
-                    aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
-                if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
-                    continue;
-
-                bool aOverlapped = false;
-                for (int j = 0; j < aPlacedCount; j++)
+                if (ToolkitHealthRectsOverlap(aRect, aPlaced[k]))
                 {
-                    if (ToolkitHealthRectsOverlap(aRect, aPlaced[j]))
-                    {
-                        aOverlapped = true;
-                        break;
-                    }
+                    aOverlapped = true;
+                    break;
                 }
-                if (aOverlapped)
-                    continue;
+            }
+            if (aOverlapped)
+                continue;
 
-                aPlaced[aPlacedCount++] = aRect;
-                aPlacedOk = true;
+            aPlaced[aPlacedCount++] = aRect;
+            aDrawX = aX;
+            aDrawY = aY;
+            aPlacedOk = true;
+        }
 
-                if (aLabel.mDead)
-                    ToolkitDrawZombieHealthDead(g, aX, aBaseY + aShift, aTextBelow);
-                else
-                    ToolkitDrawZombieHealth(g, aLabel.mZombie, aX, aBaseY + aShift, aTextBelow);
+        // 2. 已经贴到屏幕底部放不下时, 再往上让(尽量保持可见).
+        for (int aStep = 1; aStep <= 20 && !aPlacedOk; aStep++)
+        {
+            int aY = aBaseY - aStep * aStepY;
+            ToolkitHealthRect aRect;
+            ToolkitMakeHealthRect(aX, aY, aLabel.mDead, aLabel.mShieldRow, false,
+                aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
+            if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
+                continue;
+
+            bool aOverlapped = false;
+            for (int k = 0; k < aPlacedCount; k++)
+            {
+                if (ToolkitHealthRectsOverlap(aRect, aPlaced[k]))
+                {
+                    aOverlapped = true;
+                    break;
+                }
+            }
+            if (aOverlapped)
+                continue;
+
+            aPlaced[aPlacedCount++] = aRect;
+            aDrawX = aX;
+            aDrawY = aY;
+            aPlacedOk = true;
+        }
+
+        // 3. 极端拥挤时最后才左右平移, 仍然优先往下叠.
+        for (int aDxIndex = 1; aDxIndex <= 3 && !aPlacedOk; aDxIndex++)
+        {
+            for (int aSign = -1; aSign <= 1 && !aPlacedOk; aSign += 2)
+            {
+                int aShiftedX = ClampInt(aLabel.mX + 25 + aSign * aDxIndex * aStepX, 2 + aHalfWidth, 798 - aHalfWidth) - 25;
+                for (int aStep = 0; aStep <= 20 && !aPlacedOk; aStep++)
+                {
+                    int aY = aBaseY + aStep * aStepY;
+                    ToolkitHealthRect aRect;
+                    ToolkitMakeHealthRect(aShiftedX, aY, aLabel.mDead, aLabel.mShieldRow, false,
+                        aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
+                    if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
+                        continue;
+
+                    bool aOverlapped = false;
+                    for (int k = 0; k < aPlacedCount; k++)
+                    {
+                        if (ToolkitHealthRectsOverlap(aRect, aPlaced[k]))
+                        {
+                            aOverlapped = true;
+                            break;
+                        }
+                    }
+                    if (aOverlapped)
+                        continue;
+
+                    aPlaced[aPlacedCount++] = aRect;
+                    aDrawX = aShiftedX;
+                    aDrawY = aY;
+                    aPlacedOk = true;
+                }
             }
         }
 
         if (!aPlacedOk)
-        {
-            // 极端拥挤时: 左右平移再试.
-            for (int aDxIndex = 1; aDxIndex <= 3 && !aPlacedOk; aDxIndex++)
-            {
-                for (int aSign = -1; aSign <= 1 && !aPlacedOk; aSign += 2)
-                {
-                    int aShiftedX = ClampInt(aLabel.mX + 25 + aSign * aDxIndex * aStepX, 2 + aHalfWidth, 798 - aHalfWidth) - 25;
-                    for (int aSide = 0; aSide < 2 && !aPlacedOk; aSide++)
-                    {
-                        bool aTextBelow = (aSide == 1);
-                        for (int aIndex = 0; aIndex < 13 && !aPlacedOk; aIndex++)
-                        {
-                            int aShift = ((aIndex + 1) / 2) * aStepY * ((aIndex & 1) ? 1 : -1);
-                            ToolkitHealthRect aRect;
-                            ToolkitMakeHealthRect(aShiftedX, aBaseY + aShift, aLabel.mDead, aLabel.mShieldRow, aTextBelow,
-                                aLabel.mTextWidth, aFontAscent, aFontHeight, aRect);
-                            if (aRect.mTop < aLawnTop || aRect.mBottom > aLawnBottom)
-                                continue;
-                            bool aOverlapped = false;
-                            for (int j = 0; j < aPlacedCount; j++)
-                            {
-                                if (ToolkitHealthRectsOverlap(aRect, aPlaced[j]))
-                                {
-                                    aOverlapped = true;
-                                    break;
-                                }
-                            }
-                            if (aOverlapped)
-                                continue;
-                            aPlaced[aPlacedCount++] = aRect;
-                            aPlacedOk = true;
-                            if (aLabel.mDead)
-                                ToolkitDrawZombieHealthDead(g, aShiftedX, aBaseY + aShift, aTextBelow);
-                            else
-                                ToolkitDrawZombieHealth(g, aLabel.mZombie, aShiftedX, aBaseY + aShift, aTextBelow);
-                        }
-                    }
-                }
-            }
-        }
+            continue;
+
+        if (aLabel.mDead)
+            ToolkitDrawZombieHealthDead(g, aDrawX, aDrawY, false);
+        else
+            ToolkitDrawZombieHealth(g, aLabel.mZombie, aDrawX, aDrawY, false);
+    }
+
+    // 鼠标指着的植物: 血量数字/血条也画在这个最顶层 pass 里(跟随鼠标, 不会被僵尸或粒子盖住).
+    for (int i = 0; i < aHoverPlantCount; i++)
+    {
+        Plant* aPlant = aHoverPlants[i];
+        g->PushState();
+        g->Translate(aPlant->mX, aPlant->mY);
+        ToolkitDrawPlantHealth(aPlant, g);
+        g->PopState();
     }
 
     g->PopState();
