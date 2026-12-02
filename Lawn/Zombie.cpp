@@ -3946,7 +3946,14 @@ void Zombie::UpdateZombiePool()
         {
             mAltitude = aDepth;
             mZombieHeight = ZombieHeight::HEIGHT_ZOMBIE_NORMAL;
-            StartWalkAnim(0);
+            // 泳池黑夜: 巨人可以放在水里, 可能刚入水就开始抡锤子/投小鬼(甚至砸第一个植物时还在下沉).
+            // 入水结束这里如果无条件切走路动作, 会把正在播的砸击动画打断: 表现为"先抡起锤子,
+            // 突然又恢复成没举锤的样子, 然后原地滑步"(相位还是 SMASHING, 位置被 ZombieNotWalking 卡住).
+            // 只在确实处于走路状态时才切回走路动画.
+            if (!ZombieNotWalking())
+            {
+                StartWalkAnim(0);
+            }
         }
     }
     else if (mZombieHeight == ZombieHeight::HEIGHT_DRAGGED_UNDER)
