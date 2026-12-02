@@ -164,7 +164,7 @@ namespace
 	void FormatSlotCard(int theSlot, char* theBuffer, size_t theSize)
 	{
 		int aDisplay = -1;
-		if (theSlot >= 0 && theSlot < 15)
+		if (theSlot >= 0 && theSlot < 16)
 			aDisplay = gPvzToolkitBridge.packetDisplayType[theSlot];
 		if (aDisplay < 0)
 		{

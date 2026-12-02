@@ -17,7 +17,7 @@ const int           LAWN_XMIN = 40;
 const int           LAWN_YMIN = 80;
 const int           HIGH_GROUND_HEIGHT = 30;
 
-const int           SEEDBANK_MAX = 15;
+const int           SEEDBANK_MAX = 16;
 const int           SEED_BANK_OFFSET_X = 0;
 const int           SEED_BANK_OFFSET_X_END = 10;
 const int           SEED_CHOOSER_OFFSET_Y = 516;
@@ -177,8 +177,8 @@ struct PvzToolkitBridgeV1
 	int* level;
 	int* gameMode;
 	int* gameScene;
-	int* packetType[15];
-	int* packetImitater[15];
+	int* packetType[16];
+	int* packetImitater[16];
 	int* adventureLevel;
 	int* endlessRounds;
 	int* treeHeight;
@@ -213,8 +213,8 @@ struct PvzToolkitBridgeV1
 	int gridItemType[96];
 	int gridItemRow[96];
 	int gridItemCol[96];
-	int packetDisplayType[15];
-	int packetCost[15];
+	int packetDisplayType[16];
+	int packetCost[16];
 };
 
 extern PvzToolkitBridgeV1 gPvzToolkitBridge;

@@ -767,7 +767,7 @@ void SeedPacket::Draw(Graphics* g)
 			}
 
 			Font* aTextFont = Sexy::FONT_PICO129;
-			int aTextOffsetX = 32 - aTextFont->StringWidth(aCostStr);
+			int aTextOffsetX = max(32 - aTextFont->StringWidth(aCostStr), 1);   // 16 格卡槽更窄, 避免价格第一位被卡片左边缘裁掉
 			int aTextOffsetY = aTextFont->GetAscent() + 54;
 			if (g->mScaleX == 1.0f && g->mScaleY == 1.0f)
 			{
@@ -1311,7 +1311,7 @@ void SeedBank::UpdateWidth()
 	for (int i = 0; i < mNumPackets; i++)
 	{
 		mSeedPackets[i].mX = mBoard->GetSeedPacketPositionX(i);
-		mSeedPackets[i].mWidth = mNumPackets == 15 ? 45 : SEED_PACKET_WIDTH;
+		mSeedPackets[i].mWidth = mNumPackets == 16 ? 43 : mNumPackets == 15 ? 45 : SEED_PACKET_WIDTH;
 	}
 }
 

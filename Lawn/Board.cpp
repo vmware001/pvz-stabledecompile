@@ -1892,26 +1892,28 @@ void Board::InitLevel()
 	}
 	else if (mApp->IsEndlessIZombie(aGameMode))
 	{
-		TOD_ASSERT(mSeedBank->mNumPackets == 15);
+		TOD_ASSERT(mSeedBank->mNumPackets == 16);
 		if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
 
 			mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_ZOMBIE_NORMAL);   // 泳池黑夜默认卡: 普通僵尸
 		else
 			mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_ZOMBIE_IMP);      // 其它 IZE(含黑夜屋顶): 小鬼僵尸
+		// 卡槽按价格从低到高排列(16 格). 新增: SEED_STARFRUIT(29) => 机枪豌豆僵尸, 价格 100.
 		mSeedBank->mSeedPackets[1].SetPacketType(SeedType::SEED_PUMPKINSHELL);
 		mSeedBank->mSeedPackets[2].SetPacketType(SeedType::SEED_ZOMBIE_TRAFFIC_CONE);
 		mSeedBank->mSeedPackets[3].SetPacketType(SeedType::SEED_ZOMBIE_POLEVAULTER);
-		mSeedBank->mSeedPackets[4].SetPacketType(SeedType::SEED_ZOMBIE_BUNGEE);
-		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_ZOMBIE_PAIL);
-		mSeedBank->mSeedPackets[6].SetPacketType(SeedType::SEED_ZOMBIE_DIGGER);
-		mSeedBank->mSeedPackets[7].SetPacketType(SeedType::SEED_ZOMBIE_SCREEN_DOOR);
-		mSeedBank->mSeedPackets[8].SetPacketType(SeedType::SEED_ZOMBIE_LADDER);
-		mSeedBank->mSeedPackets[9].SetPacketType(SeedType::SEED_MAGNETSHROOM);   // 原来放三叶草, 改成磁力菇(对应高坚果僵尸)
-		mSeedBank->mSeedPackets[10].SetPacketType(SeedType::SEED_ZOMBIE_FOOTBALL);
-		mSeedBank->mSeedPackets[11].SetPacketType(SeedType::SEED_ZOMBONI);
-		mSeedBank->mSeedPackets[12].SetPacketType(SeedType::SEED_ZOMBIE_BALLOON);
-		mSeedBank->mSeedPackets[13].SetPacketType(SeedType::SEED_ZOMBIE_GARGANTUAR);
-		mSeedBank->mSeedPackets[14].SetPacketType(SeedType::SEED_ZOMBIE_DANCER);
+		mSeedBank->mSeedPackets[4].SetPacketType(SeedType::SEED_STARFRUIT);
+		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_ZOMBIE_BUNGEE);
+		mSeedBank->mSeedPackets[6].SetPacketType(SeedType::SEED_ZOMBIE_PAIL);
+		mSeedBank->mSeedPackets[7].SetPacketType(SeedType::SEED_ZOMBIE_DIGGER);
+		mSeedBank->mSeedPackets[8].SetPacketType(SeedType::SEED_ZOMBIE_SCREEN_DOOR);
+		mSeedBank->mSeedPackets[9].SetPacketType(SeedType::SEED_ZOMBIE_LADDER);
+		mSeedBank->mSeedPackets[10].SetPacketType(SeedType::SEED_MAGNETSHROOM);   // 磁力菇(对应高坚果僵尸)
+		mSeedBank->mSeedPackets[11].SetPacketType(SeedType::SEED_ZOMBIE_FOOTBALL);
+		mSeedBank->mSeedPackets[12].SetPacketType(SeedType::SEED_ZOMBONI);
+		mSeedBank->mSeedPackets[13].SetPacketType(SeedType::SEED_ZOMBIE_BALLOON);
+		mSeedBank->mSeedPackets[14].SetPacketType(SeedType::SEED_ZOMBIE_GARGANTUAR);
+		mSeedBank->mSeedPackets[15].SetPacketType(SeedType::SEED_ZOMBIE_DANCER);
 	}
 	else if (mApp->IsScaryPotterLevel())
 	{
@@ -10937,7 +10939,7 @@ int Board::GetNumSeedsInBank()
 	}
 	if (mApp->IsEndlessIZombie(mApp->mGameMode))
 	{
-		return 15;
+		return 16;
 	}
 	if (mApp->mGameMode >= GameMode::GAMEMODE_LAST_STAND_STAGE_1 && mApp->mGameMode <= GameMode::GAMEMODE_LAST_STAND_STAGE_5)
 	{
@@ -11053,7 +11055,8 @@ int Board::GetSeedPacketPositionX(int theIndex)
 	if (mApp->IsSlotMachineLevel())			return theIndex * 59 + 247;
 	if (HasConveyorBeltSeedBank())			return theIndex * 50 + 91;
 	
-	if (mSeedBank->mNumPackets == 15)		return theIndex * 45 + 70;
+	if (mSeedBank->mNumPackets == 16)	return theIndex * 43 + 58;
+	if (mSeedBank->mNumPackets == 15)	return theIndex * 45 + 70;
 	if (mSeedBank->mNumPackets <= 7)		return theIndex * 59 + 85;
 	else if (mSeedBank->mNumPackets == 8)	return theIndex * 54 + 81;
 	else if (mSeedBank->mNumPackets == 9)	return theIndex * 52 + 80;
@@ -11064,7 +11067,7 @@ int Board::GetSeedPacketPositionX(int theIndex)
 int Board::GetSeedBankExtraWidth()
 {
 	int aNumPackets = mSeedBank->mNumPackets;
-	return aNumPackets <= 6 ? 0 : aNumPackets == 7 ? 60 : aNumPackets == 8 ? 76 : aNumPackets == 9 ? 112 : aNumPackets == 15 ? 284 : 153;
+	return aNumPackets <= 6 ? 0 : aNumPackets == 7 ? 60 : aNumPackets == 8 ? 76 : aNumPackets == 9 ? 112 : aNumPackets == 16 ? 300 : aNumPackets == 15 ? 284 : 153;
 }
 
 void Board::OffsetYForPlanting(int& theY, SeedType theSeedType)

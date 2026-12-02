@@ -102,7 +102,7 @@ static void PvzToolkitBridgeUpdate()
 	gPvzToolkitBridge.seedBank = aBank;
 
 	int aCount = aBank != nullptr ? aBank->mNumPackets : 0;
-	if (aCount > 15) aCount = 15;
+	if (aCount > 16) aCount = 16;
 	gPvzToolkitBridge.slotCount = aCount;
 
 	gPvzToolkitBridge.sun = aBoard != nullptr ? &aBoard->mSunMoney : nullptr;
@@ -192,7 +192,7 @@ static void PvzToolkitBridgeUpdate()
 		gPvzToolkitBridge.command = TK_COMMAND_NONE;
 	}
 
-	for (int i = 0; i < 15; ++i)
+	for (int i = 0; i < 16; ++i)
 	{
 		if (aBank != nullptr && i < aCount)
 		{
