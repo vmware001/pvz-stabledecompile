@@ -39,6 +39,8 @@ ProjectileDefinition gProjectileDefinition[] = {  //0x69F1C0
 #endif
 };
 
+static void IZEPlantDropSunOnRangedDamage(Board* theBoard, Plant* thePlant, int theDamage);   // IZE 向日葵被远程攻击掉血时掉阳光
+
 Projectile::Projectile()
 {
 }
@@ -463,6 +465,7 @@ void Projectile::CheckForCollision()
 		if (aPlant)
 		{
 			const ProjectileDefinition& aProjectileDef = GetProjectileDef();
+			IZEPlantDropSunOnRangedDamage(mBoard, aPlant, aProjectileDef.mDamage);
 			aPlant->mPlantHealth -= aProjectileDef.mDamage;
 			aPlant->mEatenFlashCountdown = max(aPlant->mEatenFlashCountdown, 25);
 
@@ -731,6 +734,21 @@ void Projectile::DoSplashDamage(Zombie* theZombie)
 	}
 }
 
+// IZE: 向日葵被僵尸远程攻击(豌豆/机枪豌豆的豌豆、投篮车的篮球)打掉血时,
+// 和僵尸啃食一样按 40 点血量一个阶段掉一个阳光, 避免"掉血却不掉阳光".
+static void IZEPlantDropSunOnRangedDamage(Board* theBoard, Plant* thePlant, int theDamage)
+{
+	if (theBoard == nullptr || thePlant == nullptr || theDamage <= 0)
+		return;
+	if (gLawnApp == nullptr || !gLawnApp->IsIZombieLevel())
+		return;
+	if (thePlant->mSeedType != SeedType::SEED_SUNFLOWER)
+		return;
+	int aHealthAfter = thePlant->mPlantHealth - theDamage;
+	if (aHealthAfter / 40 < thePlant->mPlantHealth / 40 || aHealthAfter <= 0)
+		theBoard->AddCoin(thePlant->mX, thePlant->mY, CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+}
+
 //0x46D490
 void Projectile::UpdateLobMotion()
 {
@@ -873,6 +891,7 @@ void Projectile::UpdateLobMotion()
 		}
 		else
 		{
+			IZEPlantDropSunOnRangedDamage(mBoard, aPlant, GetProjectileDef().mDamage);
 			aPlant->mPlantHealth -= GetProjectileDef().mDamage;
 			aPlant->mEatenFlashCountdown = max(aPlant->mEatenFlashCountdown, 25);
 			mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
