@@ -4894,12 +4894,12 @@ void Challenge::IZombiePlaceZombie(ZombieType theZombieType, int theGridX, int t
 		aZombie->mZombieAttackRect = Rect(-29, 0, 70, 115);
 		aZombie->PlayZombieReanim("anim_ride", ReanimLoopType::REANIM_LOOP_FULL_LAST_FRAME, 0, 12.0f);
 	}
-	// 泳池黑夜: 冰车/巨人/舞王/矿工/投篮车放在水路不合理(体积/机制会无视植物或无法正常下水),
+	// 泳池黑夜: 冰车/舞王/矿工/投篮车等放在水路不合理(体积/机制会无视植物或无法正常下水),
 	// 不再生成缠绕水草植物实体, 只给僵尸挂上缠绕动画并让它慢慢沉入水底(沉没与死亡由 Zombie 侧处理)
+	// 巨人/红眼巨人(2026-12-02 用户要求): 允许放在水路, 像陆地行一样正常走路/攻击, 不再被拖下水.
 	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
 		mBoard->IsPoolSquare(theGridX, theGridY) &&
-		(theZombieType == ZOMBIE_ZAMBONI || theZombieType == ZOMBIE_BOBSLED || theZombieType == ZOMBIE_GARGANTUAR ||
-			theZombieType == ZOMBIE_REDEYE_GARGANTUAR ||
+		(theZombieType == ZOMBIE_ZAMBONI || theZombieType == ZOMBIE_BOBSLED ||
 			theZombieType == ZOMBIE_DANCER ||
 			theZombieType == ZOMBIE_DIGGER || theZombieType == ZOMBIE_CATAPULT ||
 			theZombieType == ZOMBIE_POGO || theZombieType == ZOMBIE_BACKUP_DANCER ||
@@ -5130,9 +5130,10 @@ static int IZombieCountMainPlants(Board* theBoard)
 }
 
 // 泳池黑夜 / 黑夜屋顶: 标准 25 株生成后, 把主体植物补满到 30 格(6x5 / 5x6).
-// 补充格不再按现有植物比例繁殖, 而是每格随机挑一种攻击性植物(豌豆/寒冰/双发/三线/裂荚/仙人掌/
-// 杨桃/卷心菜/玉米/大喷菇/西瓜); 后续的 strengthen 阶段会再按各模式的列/水路限制做修正.
+// 补充格不再按现有植物比例繁殖, 也不再从全局攻击性植物表里挑, 而是**只在本关原生阵容**
+// (标准 25 株里出现的输出植物种类)里随机挑; 后续的 strengthen 阶段会再按各模式的列/水路限制做修正.
 static SeedType IZombiePickAttackingPlantForChomper();
+static bool IZombieIsOutputPlant(SeedType theSeedType);
 
 void Challenge::IZombiePlaceExtraPlants(int theTargetPlantCount)
 {
@@ -5141,12 +5142,40 @@ void Challenge::IZombiePlaceExtraPlants(int theTargetPlantCount)
 	if (aExtraCount <= 0 || aMainCount <= 0)
 		return;
 
-	// 每格随机挑一种攻击性植物; 连续放不下(没有合法空格)就停止
+	// 补格只在"本关原生阵容里的输出植物"里挑(2026-12-02 用户要求):
+	// 标准 25 株就是本关原始阵容, 先把棋盘上已有的主体植物种类收集起来, 过滤出输出植物,
+	// 再从这些种类里随机挑; 不再用全局候选表(豌豆/寒冰/西瓜等), 避免补出本关阵容里没有的植物.
+	SeedType aNativeTypes[MAX_GRID_SIZE_X * MAX_GRID_SIZE_Y];
+	int aNativeCount = 0;
+	Plant* aNativePlant = nullptr;
+	while (mBoard->IteratePlants(aNativePlant))
+	{
+		SeedType aNativeType = aNativePlant->mSeedType;
+		if (aNativeType == SEED_PUMPKINSHELL || aNativeType == SEED_LILYPAD || aNativeType == SEED_FLOWERPOT)
+			continue;
+		if (!IZombieIsOutputPlant(aNativeType))
+			continue;
+		bool aListed = false;
+		for (int i = 0; i < aNativeCount; i++)
+		{
+			if (aNativeTypes[i] == aNativeType)
+			{
+				aListed = true;
+				break;
+			}
+		}
+		if (!aListed)
+			aNativeTypes[aNativeCount++] = aNativeType;
+	}
+	if (aNativeCount == 0)
+		return;
+
+	// 每格随机挑一种原生输出植物; 连续放不下(没有合法空格)就停止
 	int aPlacedCount = 0;
 	int aFailStreak = 0;
 	while (aPlacedCount < aExtraCount && aFailStreak < 24)
 	{
-		SeedType aPickType = IZombiePickAttackingPlantForChomper();
+		SeedType aPickType = aNativeTypes[Rand(aNativeCount)];
 		int aBeforeCount = IZombieCountMainPlants(mBoard);
 		IZombiePlacePlants(aPickType, 1, -1);
 		int aAddedCount = IZombieCountMainPlants(mBoard) - aBeforeCount;
@@ -5156,17 +5185,6 @@ void Challenge::IZombiePlaceExtraPlants(int theTargetPlantCount)
 			continue;
 		}
 		aFailStreak = 0;
-		aPlacedCount += aAddedCount;
-	}
-
-	// 仍然补不满时用向日葵兜底(不受落点限制)
-	for (int i = 0; i < aExtraCount && aPlacedCount < aExtraCount; i++)
-	{
-		int aBeforeCount = IZombieCountMainPlants(mBoard);
-		IZombiePlacePlants(SEED_SUNFLOWER, 1, -1);
-		int aAddedCount = IZombieCountMainPlants(mBoard) - aBeforeCount;
-		if (aAddedCount <= 0)
-			break;
 		aPlacedCount += aAddedCount;
 	}
 }
