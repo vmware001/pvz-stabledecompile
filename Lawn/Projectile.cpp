@@ -744,6 +744,9 @@ static void IZEPlantDropSunOnRangedDamage(Board* theBoard, Plant* thePlant, int 
 		return;
 	if (thePlant->mSeedType != SeedType::SEED_SUNFLOWER)
 		return;
+	// 已经空血/死亡中的向日葵不再掉阳光: 同帧内多发豌豆同时命中时, 第一发击杀掉一个, 后面几发不能继续掉(否则会比啃食多出阳光).
+	if (thePlant->mPlantHealth <= 0)
+		return;
 	int aHealthAfter = thePlant->mPlantHealth - theDamage;
 	if (aHealthAfter / 40 < thePlant->mPlantHealth / 40 || aHealthAfter <= 0)
 		theBoard->AddCoin(thePlant->mX, thePlant->mY, CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
