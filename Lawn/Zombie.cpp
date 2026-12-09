@@ -7841,6 +7841,22 @@ namespace
     }
 
     // 与 ToolkitDrawZombieHealth 内部完全一致的显示文本(全局布局测宽用).
+    // 2026-12-09: 血量标签附加状态(冰冻剩余时间 / 舞王下次召唤时间), 单位秒(游戏逻辑 100 帧/秒).
+    SexyString ToolkitGetZombieStatusText(Zombie* theZombie)
+    {
+        SexyString aStatusText;
+        if (theZombie == nullptr)
+            return aStatusText;
+
+        if (theZombie->mIceTrapCounter > 0)
+            aStatusText += StrFormat(_S("  FRZ %.1fs"), theZombie->mIceTrapCounter / 100.0f);
+
+        if (theZombie->mZombieType == ZombieType::ZOMBIE_DANCER && theZombie->mSummonCounter > 0)
+            aStatusText += StrFormat(_S("  SUM %.1fs"), theZombie->mSummonCounter / 100.0f);
+
+        return aStatusText;
+    }
+
     void ToolkitGetZombieHealthDisplayText(Zombie* theZombie, bool& theDead, bool& theShieldRow, SexyString& theText)
     {
         theDead = theZombie->IsDeadOrDying() || !theZombie->mHasHead ||
@@ -7878,6 +7894,8 @@ namespace
             theText = StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth));
         else
             theText = StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth));
+
+        theText += ToolkitGetZombieStatusText(theZombie);
     }
 
     float ToolkitHealthPercent(int theHealth, int theMaxHealth)
@@ -7986,7 +8004,9 @@ namespace
             // TodDrawString 的 Y 是基线, 字形画在 Y 上方; 让数字紧贴血条(间隙约 2px).
             Font* aFont = Sexy::FONT_BRIANNETOD12;
             int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 3;
-            ToolkitDrawOutlinedText(g, StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth)), thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
+            SexyString aHealthText = StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth));
+            aHealthText += ToolkitGetZombieStatusText(theZombie);
+            ToolkitDrawOutlinedText(g, aHealthText, thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
             return;
         }
 
@@ -7998,7 +8018,9 @@ namespace
         ToolkitDrawHealthBar(g, thePosX, thePosY - 6, aShieldPercent, aShieldColor);
         Font* aFont = Sexy::FONT_BRIANNETOD12;
         int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 10;
-        ToolkitDrawOutlinedText(g, StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth)),
+        SexyString aHealthText = StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth));
+        aHealthText += ToolkitGetZombieStatusText(theZombie);
+        ToolkitDrawOutlinedText(g, aHealthText,
             thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
     }
 

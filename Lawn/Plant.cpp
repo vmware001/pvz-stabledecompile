@@ -4892,6 +4892,15 @@ namespace
         Color aColor = ToolkitPlantHealthColor(aPercent);
         SexyString aText = StrFormat(_S("%d"), thePlant->mPlantHealth);
 
+        // 2026-12-09: 植物血量标签附加状态(大嘴花消化剩余 / 磁力菇冷却剩余), 单位秒(100 帧/秒).
+        if (thePlant->mSeedType == SeedType::SEED_CHOMPER &&
+            thePlant->mState == PlantState::STATE_CHOMPER_DIGESTING && thePlant->mStateCountdown > 0)
+            aText += StrFormat(_S("  DIG %.1fs"), thePlant->mStateCountdown / 100.0f);
+        else if ((thePlant->mSeedType == SeedType::SEED_MAGNETSHROOM ||
+            thePlant->mSeedType == SeedType::SEED_GOLD_MAGNET) &&
+            thePlant->mState == PlantState::STATE_MAGNETSHROOM_CHARGING && thePlant->mStateCountdown > 0)
+            aText += StrFormat(_S("  CD %.1fs"), thePlant->mStateCountdown / 100.0f);
+
         int aTextX = 2;
         int aTextY = 1;
         int aBarX = 2;
