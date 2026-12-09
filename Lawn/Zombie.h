@@ -404,9 +404,14 @@ public:
     void                            RemoveColdEffects();
     void                            BossHeadSpitEffect();
     void                            DrawBossFireBall(Graphics* g, const ZombieDrawPosition& theDrawPos);
-    void                            SetupPlantZombieHead(ReanimationType theReanimType, float theOffsetX, float theOffsetY, float theScale);
-void                            UpdateZombiePlantHead();
-void                            DamagePlant(Plant* thePlant, int theDamage);
+    void                            SetupPlantZombieHead();
+    static Reanimation*             AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieType theZombieType, float theReanimScale = 1.0f);
+    void                            UpdateZombiePlantHead();
+    void                            DamagePlant(Plant* thePlant, int theDamage);
+    // 压扁快照(MemoryImage)的所有权登记: 只释放确实由本进程登记的指针,
+    // 避免僵尸对象被异常回收时对野指针调用 delete 直接把游戏打崩.
+    static void                     RegisterSquishedImage(MemoryImage* theImage);
+    static void                     ReleaseSquishedImage(MemoryImage*& theImage);
 void                            UpdateZombiePeaHead();
     void                            UpdateZombieJalapenoHead();
     void                            ApplyBossSmokeParticles(bool theEnable);

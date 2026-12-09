@@ -1742,6 +1742,13 @@ void Board::InitLevel()
 	{
 		mSunMoney = 5000;
 	}
+	else if (aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
+		aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
+		aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+	{
+		// 普通黑夜(加强版)/泳池黑夜/屋顶黑夜: 初始阳光 1500.
+		mSunMoney = 1500;
+	}
 	else if (mApp->IsIZombieLevel())
 	{
 		mSunMoney = 150;
@@ -1894,24 +1901,24 @@ void Board::InitLevel()
 	else if (aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 	{
 		TOD_ASSERT(mSeedBank->mNumPackets == 16);
-		// 16 张植物僵尸卡(10 新 + 原版 6), 先按价格升序排好.
+		// 16 张独立植物僵尸卡(10 新 + 原版 6), 不再复用植物 SeedType.
 		const SeedType aPlantZombiePackets[16] = {
-			SeedType::SEED_CACTUS,        // 50  豌豆射手僵尸
-			SeedType::SEED_PUMPKINSHELL,  // 50  窝瓜僵尸
-			SeedType::SEED_FUMESHROOM,    // 75  大喷菇僵尸(新)
-			SeedType::SEED_GATLINGPEA,    // 100 机枪豌豆僵尸
-			SeedType::SEED_CABBAGEPULT,   // 100 卷心菜投手僵尸(新)
-			SeedType::SEED_KERNELPULT,    // 100 玉米投手僵尸(新)
-			SeedType::SEED_UMBRELLA,      // 100 叶子保护伞僵尸(新)
-			SeedType::SEED_STARFRUIT,     // 125 杨桃僵尸(新)
-			SeedType::SEED_SPLITPEA,      // 125 火爆辣椒僵尸
-			SeedType::SEED_GLOOMSHROOM,   // 150 忧郁蘑菇僵尸(新)
-			SeedType::SEED_BLOVER,        // 150 坚果墙僵尸
-			SeedType::SEED_SNOWPEA,       // 175 寒冰射手僵尸(新)
-			SeedType::SEED_MAGNETSHROOM,  // 200 高坚果僵尸
-			SeedType::SEED_REPEATER,      // 200 双发射手僵尸(新)
-			SeedType::SEED_MELONPULT,     // 300 西瓜投手僵尸(新)
-			SeedType::SEED_THREEPEATER,   // 325 三线射手僵尸(新)
+			SeedType::SEED_ZOMBIE_PEA_HEAD,         // 50  豌豆射手僵尸
+			SeedType::SEED_ZOMBIE_SQUASH_HEAD,      // 50  窝瓜僵尸
+			SeedType::SEED_ZOMBIE_FUMESHROOM_HEAD,  // 75  大喷菇僵尸(新)
+			SeedType::SEED_ZOMBIE_GATLING_HEAD,     // 100 机枪豌豆僵尸
+			SeedType::SEED_ZOMBIE_CABBAGEPULT_HEAD, // 100 卷心菜投手僵尸(新)
+			SeedType::SEED_ZOMBIE_KERNELPULT_HEAD,  // 100 玉米投手僵尸(新)
+			SeedType::SEED_ZOMBIE_UMBRELLA_HEAD,    // 100 叶子保护伞僵尸(新)
+			SeedType::SEED_ZOMBIE_STARFRUIT_HEAD,   // 125 杨桃僵尸(新)
+			SeedType::SEED_ZOMBIE_JALAPENO_HEAD,    // 125 火爆辣椒僵尸
+			SeedType::SEED_ZOMBIE_GLOOMSHROOM_HEAD, // 150 忧郁蘑菇僵尸(新)
+			SeedType::SEED_ZOMBIE_WALLNUT_HEAD,     // 150 坚果墙僵尸
+			SeedType::SEED_ZOMBIE_SNOW_PEA_HEAD,    // 175 寒冰射手僵尸(新)
+			SeedType::SEED_ZOMBIE_TALLNUT_HEAD,     // 200 高坚果僵尸
+			SeedType::SEED_ZOMBIE_REPEATER_HEAD,    // 200 双发射手僵尸(新)
+			SeedType::SEED_ZOMBIE_MELONPULT_HEAD,   // 300 西瓜投手僵尸(新)
+			SeedType::SEED_ZOMBIE_THREEPEATER_HEAD, // 325 三线射手僵尸(新)
 		};
 		for (int i = 0; i < 16; i++)
 			mSeedBank->mSeedPackets[i].SetPacketType(aPlantZombiePackets[i]);
@@ -4294,6 +4301,17 @@ void Board::UpdateToolTip()
 	else if (aUseSeedType == SeedType::SEED_ZOMBIE_IMP)
 	{
 		mToolTip->SetLabel(_S("[IMP]"));
+	}
+	else if (Challenge::IsZombieSeedType(aUseSeedType))
+	{
+		// 独立植物僵尸卡没有 PlantDefinition, 不能落入 Plant::GetNameString.
+		ZombieType aZombieType = Challenge::IZombieSeedTypeToZombieType(aUseSeedType);
+		if (aZombieType == ZombieType::ZOMBIE_SQUASH_HEAD)
+			mToolTip->SetLabel(_S("[SQUASH_ZOMBIE]"));
+		else if (aZombieType == ZombieType::ZOMBIE_WALLNUT_HEAD)
+			mToolTip->SetLabel(_S("[WALLNUT_ZOMBIE]"));
+		else
+			mToolTip->SetLabel(StrFormat(_S("[%s]"), GetZombieDefinition(aZombieType).mZombieName));
 	}
 	else
 	{

@@ -98,7 +98,8 @@ namespace
 		"普僵", "旗帜", "路障", "撑杆", "铁桶", "读报", "铁门", "橄榄", "舞王", "伴舞",
 		"鸭子", "潜水", "冰车", "雪橇", "海豚", "小丑", "气球", "矿工", "跳跳", "雪人",
 		"蹦极", "扶梯", "投篮", "白眼", "小鬼", "僵王", "豌豆", "坚果", "辣椒", "机枪",
-		"倭瓜", "高墙", "红眼",
+		"倭瓜", "高墙", "红眼", "寒冰射手", "双发射手", "大喷菇", "三线射手", "玉米投手",
+		"叶子保护伞", "西瓜投手", "忧郁蘑菇", "卷心菜投手", "杨桃",
 	};
 
 	// IZE "plant numbered card" list: seed N spawns zombie N, show the full name.
@@ -110,6 +111,8 @@ namespace
 		"蹦极僵尸", "扶梯僵尸", "投篮僵尸", "巨人僵尸", "小鬼僵尸",
 		"僵王博士", "豌豆射手僵尸", "坚果墙僵尸", "火爆辣椒僵尸", "机枪豌豆僵尸",
 		"窝瓜僵尸", "高坚果僵尸", "红眼巨人僵尸",
+		"寒冰射手僵尸", "双发射手僵尸", "大喷菇僵尸", "三线射手僵尸", "玉米投手僵尸",
+		"叶子保护伞僵尸", "西瓜投手僵尸", "忧郁蘑菇僵尸", "卷心菜投手僵尸", "杨桃僵尸",
 	};
 
 	const char* PlantNameZh(int theSeed)
@@ -175,7 +178,7 @@ namespace
 		int aType = gPvzToolkitBridge.packetType[theSlot] != nullptr ? *gPvzToolkitBridge.packetType[theSlot] : -1;
 		if (aType == (int)SeedType::SEED_IMITATER && aDisplay >= 48)
 			snprintf(theBuffer, theSize, "模仿者: %s", SeedName(aDisplay - 48));
-		else if (IsIZE() && (aDisplay <= 32 || (aType >= (int)SeedType::SEED_ZOMBIE_NORMAL && aType < (int)SeedType::NUM_SEED_TYPES)))
+		else if (IsIZE() && (aDisplay <= 32 || (aType >= (int)SeedType::SEED_ZOMBIE_NORMAL && aType <= (int)SeedType::SEED_ZOMBIE_THREEPEATER_HEAD)))
 		{
 			const char* aZombie = IZZombieNameZh(aDisplay);
 			snprintf(theBuffer, theSize, "%s", aZombie != nullptr ? aZombie : ZombieName(aDisplay));

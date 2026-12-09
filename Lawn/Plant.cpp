@@ -102,9 +102,10 @@ int gIZombiePlantCosts[33] = {
 
 int* GetIZombiePlantCosts(GameMode theMode)
 {
-    // 2026-12-09: IZE Plant Zombies 模式专用价格表(索引=植物卡种子编号).
-    static int aPlantZombieModeCosts[48] = {0};
-    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+    // 2026-12-09: IZE Plant Zombies 模式专用价格表(索引=SeedType, 含独立植物僵尸卡).
+    static int aPlantZombieModeCosts[(int)SEED_ZOMBIE_THREEPEATER_HEAD + 1] = {0};
+    static bool aPlantZombieModeCostsInitialized = false;
+    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES && !aPlantZombieModeCostsInitialized)
     {
         aPlantZombieModeCosts[(int)SEED_SNOWPEA] = 175;
         aPlantZombieModeCosts[(int)SEED_REPEATER] = 200;
@@ -122,8 +123,26 @@ int* GetIZombiePlantCosts(GameMode theMode)
         aPlantZombieModeCosts[(int)SEED_GATLINGPEA] = 100;
         aPlantZombieModeCosts[(int)SEED_PUMPKINSHELL] = 50;
         aPlantZombieModeCosts[(int)SEED_MAGNETSHROOM] = 200;
-        return aPlantZombieModeCosts;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_PEA_HEAD] = 50;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SQUASH_HEAD] = 50;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_GATLING_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_CABBAGEPULT_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_KERNELPULT_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_UMBRELLA_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_STARFRUIT_HEAD] = 125;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_JALAPENO_HEAD] = 125;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_GLOOMSHROOM_HEAD] = 150;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_WALLNUT_HEAD] = 150;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SNOW_PEA_HEAD] = 175;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_TALLNUT_HEAD] = 200;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_REPEATER_HEAD] = 200;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_MELONPULT_HEAD] = 300;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_THREEPEATER_HEAD] = 325;
+        aPlantZombieModeCostsInitialized = true;
     }
+    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+        return aPlantZombieModeCosts;
     if (theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
         theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
         return gIZombiePlantCosts;
@@ -210,6 +229,8 @@ void Plant::PlantInitialize(int theGridX, int theGridY, SeedType theSeedType, Se
     mPoweredCounter = -1;
     mSpecialReanimID = ReanimationID::REANIMATIONID_NULL;
     mRad = 0.0f;
+    mChilledCounter = 0;
+    mButteredCounter = 0;
 
     if (IsOnBoard())
         mLastStandFlagPlaced = mBoard->mChallenge->mSurvivalStage;
@@ -1332,6 +1353,10 @@ void Plant::StarFruitFire()
 //0x45F8A0
 void Plant::UpdateShooter()
 {
+    // 寒冰减速: 隔帧整体跳过(而不是只跳过一次自减), 否则发射计数会停在 1/26 等触发值上反复开火.
+    if (mChilledCounter > 0 && (mBoard->mMainCounter & 1) != 0)
+        return;
+
     mLaunchCounter--;
     if (mLaunchCounter <= 0)
     {
@@ -1417,6 +1442,10 @@ void Plant::UpdateProductionPlant()
     }
 
     if (mApp->IsLastStand() && mBoard->mChallenge->mChallengeState != ChallengeState::STATECHALLENGE_LAST_STAND_ONSLAUGHT)
+        return;
+
+    // 寒冰减速: 产阳光也按半速推进
+    if (mChilledCounter > 0 && (mBoard->mMainCounter & 1) != 0)
         return;
 
     mLaunchCounter--;
@@ -3337,6 +3366,11 @@ void Plant::UpdateReanimColor()
     {
         aColorOverride = Color(255, 64, 64);
     }
+    else if (mChilledCounter > 0)
+    {
+        // 和被寒冰减速的僵尸一样变蓝
+        aColorOverride = Color(75, 75, 255);
+    }
     else
     {
         aColorOverride = Color(255, 255, 255);
@@ -3371,6 +3405,7 @@ void Plant::UpdateReanimColor()
     }
     else
     {
+        // 被寒冰减速的植物只保留身体蓝色底色(上面的 mColorOverride), 不再叠加额外的蓝色外轮廓
         aBodyReanim->mEnableExtraAdditiveDraw = false;
     }
 
@@ -3488,7 +3523,9 @@ void Plant::UpdateReanim()
         }
     }
 
-    aBodyReanim->Update();
+    // 寒冰减速: 动画播放速度也减半(隔帧不推进 reanim, 挂在这个 reanim 上的头部动画一起变慢)
+    if (mChilledCounter <= 0 || (mBoard->mMainCounter & 1) == 0)
+        aBodyReanim->Update();
 
     if (mSeedType == SeedType::SEED_LEFTPEATER)
     {
@@ -3554,6 +3591,36 @@ void Plant::UpdateReanim()
 }
 
 //0x463E40
+// 黄油定身期间的倭瓜处理: UpdateAbilities 整体跳过, 这里单独收尾.
+// 瞄准中(LOOK)/蓄力中(PRE_LAUNCH)的起跳算"已排队", 取消并回到待命索敌; 已起跳在空中的(RISING/FALLING/DONE_FALLING)继续走完, 避免停在半空.
+static void UpdateButteredSquash(Plant* thePlant)
+{
+    if (thePlant->mSeedType != SeedType::SEED_SQUASH || !thePlant->IsInPlay())
+        return;
+    if (thePlant->mSquished)
+    {
+        // 与 UpdateAbilities 的压扁结算一致, 但不得再访问已经移除的身体动画.
+        thePlant->mDisappearCountdown--;
+        if (thePlant->mDisappearCountdown < 0)
+            thePlant->Die();
+        return;
+    }
+
+    if (thePlant->mState == PlantState::STATE_SQUASH_LOOK || thePlant->mState == PlantState::STATE_SQUASH_PRE_LAUNCH)
+    {
+        thePlant->mState = PlantState::STATE_NOTREADY;
+        thePlant->mStateCountdown = 0;
+        thePlant->mTargetZombieID = ZombieID::ZOMBIEID_NULL;
+        thePlant->PlayBodyReanim("anim_idle", ReanimLoopType::REANIM_LOOP, 0, 12.0f);
+    }
+    else if (thePlant->mState != PlantState::STATE_NOTREADY)
+    {
+        if (thePlant->mStateCountdown > 0)
+            thePlant->mStateCountdown--;
+        thePlant->UpdateSquash();
+    }
+}
+
 void Plant::Update()
 {
     bool doUpdate = false;
@@ -3577,7 +3644,15 @@ void Plant::Update()
         if (mPoweredCounter != -1) 
             UpdatePowered();
 
-        UpdateAbilities();
+        if (mChilledCounter > 0) mChilledCounter--;
+        if (mButteredCounter > 0) mButteredCounter--;
+
+        // 冰冻变蓝/减速颜色在 UpdateReanimColor 里统一处理(和僵尸一致), 这里不再覆盖
+        // 黄油命中后停止植物行动；寒冰命中期间射手类攻击间隔翻倍。
+        if (mButteredCounter <= 0)
+            UpdateAbilities();
+        else
+            UpdateButteredSquash(this);
         Animate();
 
         if (mPlantHealth < 0)
@@ -3961,6 +4036,10 @@ void Plant::AnimatePumpkin()
 void Plant::UpdateShooting()
 {
     if (NotOnGround() || mShootingCounter == 0)
+        return;
+
+    // 寒冰减速: 整帧跳过, 攻击动作/连发间隔同步放慢一倍
+    if (mChilledCounter > 0 && (mBoard->mMainCounter & 1) != 0)
         return;
 
     mShootingCounter--;
@@ -4967,6 +5046,54 @@ void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g)
     ToolkitDrawPlantHealthInternal(thePlant, g);
 }
 
+// 黄油定身贴图(IMAGE_REANIM_CORNPULT_BUTTER_SPLAT)在各植物头部的固定本地位置.
+// 坐标系: Plant::Draw 内 BeginDraw 已平移到 (mX,mY), 即格子左上角为原点; 植物本体画在 (0, 60+PlantDrawHeightOffset) 附近.
+// mX 为黄油贴图左上角的格内横坐标, mYExtra 为相对于 PlantDrawHeightOffset 的纵向偏移(花盆/水面浮动仍跟随).
+// 默认 (38, -8) 即原来所有植物共用的位置; 新模式 94 植物池及常用植物按头部造型逐类微调.
+static const struct PlantButterPosEntry { SeedType mSeedType; float mX; float mYExtra; } gPlantButterPos[] = {
+    // 豌豆系: 头部在顶部中央偏左
+    { SeedType::SEED_PEASHOOTER,        34.0f,  -6.0f },
+    { SeedType::SEED_REPEATER,          34.0f,  -6.0f },
+    { SeedType::SEED_GATLINGPEA,        34.0f,  -6.0f },
+    { SeedType::SEED_SNOWPEA,           34.0f, -10.0f },  // 头部更高
+    { SeedType::SEED_SPLITPEA,          34.0f,  -6.0f },
+    // 蘑菇系: 伞盖居中, 小喷菇低矮
+    { SeedType::SEED_FUMESHROOM,        30.0f,   0.0f },
+    { SeedType::SEED_PUFFSHROOM,        34.0f,   4.0f },
+    { SeedType::SEED_GLOOMSHROOM,       32.0f,   2.0f },
+    { SeedType::SEED_SCAREDYSHROOM,     34.0f,  -4.0f },
+    { SeedType::SEED_SUNSHROOM,         36.0f,   0.0f },
+    // 生产/坚果系: 向日葵花盘在右侧, 坚果本体即"头"
+    { SeedType::SEED_SUNFLOWER,         46.0f,  -4.0f },  // 花盘偏右
+    { SeedType::SEED_WALLNUT,           36.0f,   4.0f },
+    { SeedType::SEED_TALLNUT,           36.0f,  -2.0f },
+    { SeedType::SEED_SQUASH,            32.0f,  -2.0f },  // 歪头, 头部偏左上
+    // 投手/三线/杨桃/保护伞: 发射篮或叶冠在顶部
+    { SeedType::SEED_THREEPEATER,       36.0f,  -8.0f },
+    { SeedType::SEED_CABBAGEPULT,       32.0f, -12.0f },
+    { SeedType::SEED_KERNELPULT,        36.0f, -14.0f },
+    { SeedType::SEED_MELONPULT,         36.0f, -14.0f },
+    { SeedType::SEED_WINTERMELON,       36.0f, -14.0f },
+    { SeedType::SEED_STARFRUIT,         36.0f,  -2.0f },  // 海星在茎顶中央
+    { SeedType::SEED_UMBRELLA,          34.0f, -10.0f },
+};
+
+// 查不到类型时用原默认位置(格中央顶部).
+static void GetPlantButterPos(SeedType theSeedType, float& theX, float& theYExtra)
+{
+    theX = 38.0f;
+    theYExtra = -8.0f;
+    for (int i = 0; i < sizeof(gPlantButterPos) / sizeof(gPlantButterPos[0]); i++)
+    {
+        if (gPlantButterPos[i].mSeedType == theSeedType)
+        {
+            theX = gPlantButterPos[i].mX;
+            theYExtra = gPlantButterPos[i].mYExtra;
+            break;
+        }
+    }
+}
+
 //0x465A90
 void Plant::Draw(Graphics* g)
 {
@@ -5355,6 +5482,19 @@ void Plant::Draw(Graphics* g)
     }
 
     // 修改器 "显示植物血量" 改由 Board::Draw 末尾的全局 pass 绘制(最顶层, 跟随鼠标).
+
+    // 被黄油固定: 头顶显示黄油(和僵尸被黄油粘住一样, 画在植物头部附近)
+    // 注意 Draw 里的坐标系已经被 BeginDraw 平移到植物位置, 这里用本地坐标, 不能再加 mX/mY.
+    if (mButteredCounter > 0 && !mSquished && mBurnedCounter == -1)
+    {
+        float aButterX, aButterYExtra;
+        GetPlantButterPos(mSeedType, aButterX, aButterYExtra);
+        float aButterY = PlantDrawHeightOffset(mBoard, this, mSeedType, mPlantCol, mRow) + aButterYExtra;
+        g->PushState();
+        g->SetColorizeImages(false);
+        g->DrawImageF(IMAGE_REANIM_CORNPULT_BUTTER_SPLAT, aButterX, aButterY);
+        g->PopState();
+    }
 }
 
 //0x4660B0
@@ -6719,7 +6859,8 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
     }
 
     if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&
-        theSeedType >= SeedType::SEED_PEASHOOTER && theSeedType <= SeedType::SEED_IMITATER)
+        ((theSeedType >= SeedType::SEED_PEASHOOTER && theSeedType <= SeedType::SEED_IMITATER) ||
+         (theSeedType >= SeedType::SEED_ZOMBIE_PEA_HEAD && theSeedType <= SeedType::SEED_ZOMBIE_THREEPEATER_HEAD)))
     {
         return GetIZombiePlantCosts(gLawnApp->mGameMode)[(int)theSeedType];
     }

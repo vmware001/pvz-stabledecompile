@@ -29,7 +29,10 @@ static const char* FILE_COMPILE_TIME_STRING = "Feb 16 200923:03:38";
 // "Jul  2 201011:47:03"; // OLD GOTY
 // "Dec 10 201014:56:46"; // GOTY Steam
 static const unsigned int SAVE_FILE_MAGIC_NUMBER = 0xFEEDDEAD;
-static const unsigned int SAVE_FILE_VERSION = 2U;
+// 存档是整块结构体裸拷贝, 任何会改变 Board(自 mPaused 起)/Zombie/Plant 等
+// 结构体大小的改动都会让旧存档的字节长度对不上. 这里用版本号在"读入棋盘之前"
+// 直接拒绝旧存档, 避免读到一半失败后棋盘残留旧进程的裸指针(读档崩溃的根因).
+static const unsigned int SAVE_FILE_VERSION = 3U;
 static unsigned int SAVE_FILE_DATE = crc32(0, (Bytef*)FILE_COMPILE_TIME_STRING, strlen(FILE_COMPILE_TIME_STRING));  //[0x6AA7EC]
 #ifdef _GOTY
 static unsigned int SAVE_FILE_DATE2 = crc32(0, (Bytef*)FILE_COMPILE_TIME_STRING2, strlen(FILE_COMPILE_TIME_STRING2));
@@ -471,7 +474,10 @@ void FixBoardAfterLoad(Board* theBoard)
 			bool aWasSquishedWithSnapshot = aZombie->mSquished && aZombie->mSquishedImage != nullptr;
 			aZombie->mSquishedImage = nullptr;
 			if (aWasSquishedWithSnapshot && theBoard->mApp != nullptr && theBoard->mApp->mReanimatorCache != nullptr)
+			{
 				aZombie->mSquishedImage = theBoard->mApp->mReanimatorCache->MakeSquishedZombieFrame(aZombie);
+				Zombie::RegisterSquishedImage(aZombie->mSquishedImage);
+			}
 		}
 	}
 	{
@@ -550,6 +556,11 @@ bool LawnLoadGame(Board* theBoard, const SexyString& theFilePath)
 	SyncBoard(aContext, theBoard);
 	if (aContext.mFailed)
 	{
+		// 读档中途失败: 棋盘里已经被写入了一部分"存档里的原始字节", 其中包含
+		// 上一次进程的裸指针(例如僵尸的压扁快照 mSquishedImage)。调用方随后会
+		// 销毁这个不完整的棋盘, 若不清掉这些指针就会在析构时崩溃。
+		// 这里做一次与成功读档相同的指针修复, 保证失败退出时棋盘可安全析构。
+		FixBoardAfterLoad(theBoard);
 		return false;
 	}
 

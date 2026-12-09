@@ -18,6 +18,8 @@
 #include "../Sexy.TodLib/TodParticle.h"
 #include "Widget/AchievementsScreen.h"
 #include "../Sexy.TodLib/EffectSystem.h"
+
+#include <set>
 #include "../Sexy.TodLib/Definition.h"
 #include "System/ReanimationLawn.h"
 #include "../SexyAppFramework/WidgetManager.h"
@@ -891,8 +893,8 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
 
         mVariant = false;
         mBodyHealth = 500;
-        int aDistance = 275 + Rand(175);
-        mPhaseCounter = (int)(aDistance / mVelX) * ZOMBIE_LIMP_SPEED_FACTOR;
+        // 用户要求: 火爆辣椒僵尸固定 10 秒后爆炸(100 帧/秒), 不再按随机距离决定
+        mPhaseCounter = 1000;
         break;
     }
 
@@ -948,55 +950,55 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         break;
     }
 
-    // 2026-12-09 新增植物僵尸: 僵尸身体 + 对应植物的原版待机动画(不贴图)
+    // 2026-12-09 新增植物僵尸: 原版植物头动画 + 原版僵尸身体。
     case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_SNOWPEA, 45.0f, -8.0f, 0.52f);
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_REPEATER_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_REPEATER, 45.0f, -8.0f, 0.52f);
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 160;
+        mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_FUMESHROOM_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_FUMESHROOM, 42.0f, -10.0f, 0.52f);
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_THREEPEATER_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_THREEPEATER, 42.0f, -12.0f, 0.48f);
-        mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 180;
-        break;
-    case ZombieType::ZOMBIE_KERNELPULT_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_KERNELPULT, 42.0f, -10.0f, 0.48f);
-        mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 180;
-        break;
-    case ZombieType::ZOMBIE_UMBRELLA_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_UMBRELLALEAF, 40.0f, -10.0f, 0.5f);
-        mBodyHealth = mBodyMaxHealth = 500;
-        break;
-    case ZombieType::ZOMBIE_MELONPULT_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_MELONPULT, 42.0f, -12.0f, 0.5f);
-        mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 200;
-        break;
-    case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_GLOOMSHROOM, 42.0f, -10.0f, 0.5f);
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
         mPhaseCounter = 150;
         break;
-    case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_CABBAGEPULT, 42.0f, -10.0f, 0.48f);
+    case ZombieType::ZOMBIE_KERNELPULT_HEAD:
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 180;
+        mPhaseCounter = 300;
+        break;
+    case ZombieType::ZOMBIE_UMBRELLA_HEAD:
+        SetupPlantZombieHead();
+        mBodyHealth = mBodyMaxHealth = 500;
+        break;
+    case ZombieType::ZOMBIE_MELONPULT_HEAD:
+        SetupPlantZombieHead();
+        mBodyHealth = mBodyMaxHealth = 270;
+        mPhaseCounter = 300;
+        break;
+    case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
+        SetupPlantZombieHead();
+        mBodyHealth = mBodyMaxHealth = 270;
+        mPhaseCounter = 200;
+        break;
+    case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
+        SetupPlantZombieHead();
+        mBodyHealth = mBodyMaxHealth = 270;
+        mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_STARFRUIT_HEAD:
-        SetupPlantZombieHead(ReanimationType::REANIM_STARFRUIT, 42.0f, -10.0f, 0.5f);
+        SetupPlantZombieHead();
         mBodyHealth = mBodyMaxHealth = 270;
-        mPhaseCounter = 160;
+        mPhaseCounter = 150;
         break;
     }
 
@@ -2815,6 +2817,13 @@ void Zombie::UpdateZombieJalapenoHead()
                 //Rect aPlantRect = aPlant->GetPlantRect();
                 if (aPlant->mRow == mRow && !aPlant->NotOnGround())
                 {
+                    // IZE: 烧毁向日葵也要像被啃/被打一样掉阳光(按剩余血量折算出应有的阳光数)
+                    if (mApp->IsIZombieLevel() && aPlant->mSeedType == SeedType::SEED_SUNFLOWER && aPlant->mPlantHealth > 0)
+                    {
+                        int aSunCount = aPlant->mPlantHealth / 40 + 1;
+                        for (int i = 0; i < aSunCount; i++)
+                            mBoard->AddCoin(aPlant->mX, aPlant->mY, CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+                    }
                     mBoard->mPlantsEaten++;
                     aPlant->ApplyBurn();
                 }
@@ -5428,8 +5437,7 @@ void Zombie::Update()
             if (--mSquishedCountdown <= 0)
             {
                 mSquished = false;
-                delete mSquishedImage;
-                mSquishedImage = nullptr;
+                ReleaseSquishedImage(mSquishedImage);
                 DieWithLoot();
             }
             mX = (int)mPosX;
@@ -5453,12 +5461,9 @@ void Zombie::Update()
         {
             if (mPhaseCounter > 0 && !IsImmobilizied())
             {
-                if (IsMovingAtChilledSpeed() && mZombiePhase != ZombiePhase::PHASE_DANCER_RISING && 
-                    mZombieAge % 2 == 0 && mZombieAge > 0)
-                {
-                    mPhaseCounter--;
-                }
-                else
+                // 寒冰减速: 被减速的僵尸攻击/行动也按半速推进(隔帧自减), 和植物一样.
+                if (!IsMovingAtChilledSpeed() || mZombiePhase == ZombiePhase::PHASE_DANCER_RISING ||
+                    mZombieAge % 2 == 1 || mZombieAge <= 0)
                 {
                     mPhaseCounter--;
                 }
@@ -9575,37 +9580,126 @@ static bool IsNewPlantZombieType(ZombieType theType)
         theType == ZombieType::ZOMBIE_CABBAGEPULT_HEAD || theType == ZombieType::ZOMBIE_STARFRUIT_HEAD;
 }
 
-void Zombie::SetupPlantZombieHead(ReanimationType theReanimType, float theOffsetX, float theOffsetY, float theScale)
+Reanimation* Zombie::AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieType theZombieType, float theReanimScale)
+{
+    if (theBodyReanim == nullptr)
+        return nullptr;
+
+    ReanimationType aHeadType = ReanimationType::REANIM_NONE;
+    const char* aIdleTrack = "anim_idle";
+    float aOffsetX = 55.0f;
+    float aOffsetY = -5.0f;
+    float aScale = 0.85f;
+    switch (theZombieType)
+    {
+    case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
+        aHeadType = ReanimationType::REANIM_SNOWPEA;
+        aIdleTrack = "anim_head_idle";
+        aOffsetX = 65.0f;
+        aScale = 1.0f;  // 与原版豌豆射手僵尸一致
+        break;
+    case ZombieType::ZOMBIE_REPEATER_HEAD:
+        aHeadType = ReanimationType::REANIM_REPEATER;
+        aIdleTrack = "anim_head_idle";
+        aOffsetX = 65.0f;
+        aScale = 1.0f;
+        break;
+    case ZombieType::ZOMBIE_FUMESHROOM_HEAD:
+        aHeadType = ReanimationType::REANIM_FUMESHROOM;
+        break;
+    case ZombieType::ZOMBIE_THREEPEATER_HEAD:
+        aHeadType = ReanimationType::REANIM_THREEPEATER;
+        aOffsetX = 52.0f;
+        aScale = 0.85f;
+        break;
+    case ZombieType::ZOMBIE_KERNELPULT_HEAD:
+        aHeadType = ReanimationType::REANIM_KERNELPULT;
+        aOffsetY = -10.0f;
+        aScale = 0.82f;
+        break;
+    case ZombieType::ZOMBIE_UMBRELLA_HEAD:
+        aHeadType = ReanimationType::REANIM_UMBRELLALEAF;
+        aOffsetX = 48.0f;
+        aOffsetY = -8.0f;
+        aScale = 0.78f;
+        break;
+    case ZombieType::ZOMBIE_MELONPULT_HEAD:
+        aHeadType = ReanimationType::REANIM_MELONPULT;
+        aOffsetY = -12.0f;
+        aScale = 0.82f;
+        break;
+    case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
+        aHeadType = ReanimationType::REANIM_GLOOMSHROOM;
+        break;
+    case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
+        aHeadType = ReanimationType::REANIM_CABBAGEPULT;
+        aOffsetY = -10.0f;
+        aScale = 0.82f;
+        break;
+    case ZombieType::ZOMBIE_STARFRUIT_HEAD:
+        aHeadType = ReanimationType::REANIM_STARFRUIT;
+        aScale = 0.9f;
+        break;
+    default:
+        return nullptr;
+    }
+
+    theBodyReanim->AssignRenderGroupToPrefix("anim_hair", RENDER_GROUP_HIDDEN);
+    theBodyReanim->AssignRenderGroupToPrefix("anim_head2", RENDER_GROUP_HIDDEN);
+    ReanimatorTrackInstance* aTrackInstance = theBodyReanim->GetTrackInstanceByName("anim_head1");
+    if (aTrackInstance == nullptr)
+        return nullptr;
+    aTrackInstance->mImageOverride = IMAGE_BLANK;
+
+    Reanimation* aHeadReanim = gEffectSystem->mReanimationHolder->AllocReanimation(0.0f, 0.0f, 0, aHeadType);
+    if (aHeadReanim == nullptr)
+        return nullptr;
+    aHeadReanim->OverrideScale(theReanimScale, theReanimScale);
+    aHeadReanim->PlayReanim(aIdleTrack, ReanimLoopType::REANIM_LOOP, 0, 15.0f);
+    if (theZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
+    {
+        // 与原版玉米投手待命状态一致: 篮子里只显示玉米粒, 不显示黄油.
+        aHeadReanim->AssignRenderGroupToPrefix("Cornpult_butter", RENDER_GROUP_HIDDEN);
+    }
+
+    // 三线射手和原版植物一样：一个茎动画加三个独立头部，不能只画一个头。
+    if (theZombieType == ZombieType::ZOMBIE_THREEPEATER_HEAD)
+    {
+        const char* aPlantTracks[3] = { "anim_head1", "anim_head2", "anim_head3" };
+        const char* aIdleTracks[3] = { "anim_head_idle1", "anim_head_idle2", "anim_head_idle3" };
+        for (int i = 0; i < 3; i++)
+        {
+            Reanimation* aThreeHead = gEffectSystem->mReanimationHolder->AllocReanimation(0.0f, 0.0f, 0, aHeadType);
+            if (aThreeHead != nullptr)
+            {
+                aThreeHead->OverrideScale(theReanimScale, theReanimScale);
+                aThreeHead->SetFramesForLayer(aIdleTracks[i]);
+                aThreeHead->mLoopType = ReanimLoopType::REANIM_LOOP;
+                aThreeHead->mAnimRate = 15.0f;
+                aThreeHead->AttachToAnotherReanimation(aHeadReanim, aPlantTracks[i]);
+            }
+        }
+    }
+
+    AttachEffect* aAttachEffect = AttachReanim(aTrackInstance->mAttachmentID, aHeadReanim, 0.0f, 0.0f);
+    theBodyReanim->mFrameBasePose = 0;
+    if (aAttachEffect != nullptr)
+        TodScaleRotateTransformMatrix(aAttachEffect->mOffset, aOffsetX, aOffsetY, 0.2f, -aScale, aScale);
+    return aHeadReanim;
+}
+
+void Zombie::SetupPlantZombieHead()
 {
     LoadPlainZombieReanim();
-    ReanimShowPrefix("anim_hair", RENDER_GROUP_HIDDEN);
-    ReanimShowPrefix("anim_head2", RENDER_GROUP_HIDDEN);
-
     Reanimation* aBodyReanim = mApp->ReanimationGet(mBodyReanimID);
     if (aBodyReanim == nullptr)
         return;
     if (IsOnBoard())
         aBodyReanim->SetFramesForLayer("anim_walk2");
 
-    ReanimatorTrackInstance* aTrackInstance = aBodyReanim->GetTrackInstanceByName("anim_head1");
-    if (aTrackInstance == nullptr)
-        return;
-    aTrackInstance->mImageOverride = IMAGE_BLANK;
-
-    Reanimation* aHeadReanim = mApp->AddReanimation(0.0f, 0.0f, 0, theReanimType);
-    if (aHeadReanim == nullptr)
-        return;
-    if (aHeadReanim->TrackExists("anim_idle"))
-        aHeadReanim->PlayReanim("anim_idle", ReanimLoopType::REANIM_LOOP, 0, 15.0f);
-    else if (aHeadReanim->TrackExists("anim_head_idle"))
-        aHeadReanim->PlayReanim("anim_head_idle", ReanimLoopType::REANIM_LOOP, 0, 15.0f);
-    mSpecialHeadReanimID = mApp->ReanimationGetID(aHeadReanim);
-
-    AttachEffect* aAttachEffect = AttachReanim(aTrackInstance->mAttachmentID, aHeadReanim, 0.0f, 0.0f);
-    aBodyReanim->mFrameBasePose = 0;
-    if (aAttachEffect != nullptr)
-        TodScaleRotateTransformMatrix(aAttachEffect->mOffset, theOffsetX, theOffsetY, 0.2f, -theScale, theScale);
-
+    Reanimation* aHeadReanim = AttachPlantZombieHead(aBodyReanim, mZombieType);
+    if (aHeadReanim != nullptr)
+        mSpecialHeadReanimID = mApp->ReanimationGetID(aHeadReanim);
     mVariant = false;
 }
 
@@ -9613,138 +9707,387 @@ void Zombie::DamagePlant(Plant* thePlant, int theDamage)
 {
     if (thePlant == nullptr || thePlant->mDead || thePlant->mPlantHealth <= 0)
         return;
+
+    // IZE: 和远程子弹/啃食一致, 向日葵被打掉血也要掉阳光(每 40 点一个阶段)
+    if (gLawnApp != nullptr && gLawnApp->IsIZombieLevel() && thePlant->mSeedType == SeedType::SEED_SUNFLOWER)
+    {
+        int aHealthAfter = thePlant->mPlantHealth - theDamage;
+        if (aHealthAfter / 40 < thePlant->mPlantHealth / 40 || aHealthAfter <= 0)
+            mBoard->AddCoin(thePlant->mX, thePlant->mY, CoinType::COIN_SUN, CoinMotion::COIN_MOTION_FROM_PLANT);
+    }
+
     thePlant->mPlantHealth -= theDamage;
     thePlant->mEatenFlashCountdown = max(thePlant->mEatenFlashCountdown, 25);
     if (thePlant->mPlantHealth <= 0)
         thePlant->Die();
 }
 
+// 大喷菇僵尸: FumeCloud 粒子是按"植物朝右"定义的方向性云雾(X 场朝正方向).
+// 直接镜像已有粒子没用: 之后新生成的粒子还是朝右, 而且 X 场每帧仍会把粒子往右推.
+// 所以复制一份粒子定义, 把发射器 X 偏移和 X 场方向取反, 专门给僵尸朝左喷用, 不影响植物自己的 FumeCloud.
+static TodParticleDefinition gFumeCloudLeftDefinition;
+static bool gFumeCloudLeftDefinitionReady = false;
+
+static void MirrorFloatTrackValuesX(FloatParameterTrack& theTrack)
+{
+    if (theTrack.mNodes == nullptr || theTrack.mCountNodes <= 0)
+        return;
+    FloatParameterTrackNode* aNewNodes = new FloatParameterTrackNode[theTrack.mCountNodes];
+    memcpy(aNewNodes, theTrack.mNodes, sizeof(FloatParameterTrackNode) * theTrack.mCountNodes);
+    for (int i = 0; i < theTrack.mCountNodes; i++)
+    {
+        float aLow = aNewNodes[i].mLowValue;
+        aNewNodes[i].mLowValue = -aNewNodes[i].mHighValue;
+        aNewNodes[i].mHighValue = -aLow;
+    }
+    theTrack.mNodes = aNewNodes;
+}
+
+static TodParticleDefinition* GetFumeCloudLeftDefinition()
+{
+    if (gFumeCloudLeftDefinitionReady)
+        return &gFumeCloudLeftDefinition;
+    gFumeCloudLeftDefinitionReady = true;
+
+    int aIndex = (int)ParticleEffect::PARTICLE_FUMECLOUD;
+    if (gParticleDefArray == nullptr || aIndex < 0 || aIndex >= gParticleDefCount)
+        return nullptr;
+
+    TodParticleDefinition* aSource = &gParticleDefArray[aIndex];
+    gFumeCloudLeftDefinition.mEmitterDefCount = aSource->mEmitterDefCount;
+    gFumeCloudLeftDefinition.mEmitterDefs = new TodEmitterDefinition[aSource->mEmitterDefCount];
+    memcpy(gFumeCloudLeftDefinition.mEmitterDefs, aSource->mEmitterDefs, sizeof(TodEmitterDefinition) * aSource->mEmitterDefCount);
+
+    for (int i = 0; i < aSource->mEmitterDefCount; i++)
+    {
+        TodEmitterDefinition* aEmitter = &gFumeCloudLeftDefinition.mEmitterDefs[i];
+        MirrorFloatTrackValuesX(aEmitter->mEmitterOffsetX);
+        MirrorFloatTrackValuesX(aEmitter->mEmitterBoxX);
+        if (aEmitter->mParticleFieldCount > 0 && aEmitter->mParticleFields != nullptr)
+        {
+            ParticleField* aFields = new ParticleField[aEmitter->mParticleFieldCount];
+            memcpy(aFields, aEmitter->mParticleFields, sizeof(ParticleField) * aEmitter->mParticleFieldCount);
+            for (int f = 0; f < aEmitter->mParticleFieldCount; f++)
+            {
+                if (aFields[f].mFieldType == ParticleFieldType::FIELD_POSITION ||
+                    aFields[f].mFieldType == ParticleFieldType::FIELD_VELOCITY)
+                {
+                    MirrorFloatTrackValuesX(aFields[f].mX);
+                }
+            }
+            aEmitter->mParticleFields = aFields;
+        }
+    }
+    return &gFumeCloudLeftDefinition;
+}
+
 void Zombie::UpdateZombiePlantHead()
 {
-    if (!mHasHead || mIsEating)
-        return;
-
-    if (mPhaseCounter == 35)
-    {
-        Reanimation* aHeadReanim = mApp->ReanimationTryToGet(mSpecialHeadReanimID);
-        if (aHeadReanim != nullptr && aHeadReanim->TrackExists("anim_shooting"))
-            aHeadReanim->PlayReanim("anim_shooting", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 20, 35.0f);
-    }
-    if (mPhaseCounter != 0)
+    if (!mHasHead)
         return;
 
     Reanimation* aHeadReanim = mApp->ReanimationTryToGet(mSpecialHeadReanimID);
-    if (aHeadReanim != nullptr && aHeadReanim->TrackExists("anim_idle"))
-        aHeadReanim->PlayReanim("anim_idle", ReanimLoopType::REANIM_LOOP, 0, 15.0f);
-
-    float aOriginX = mPosX + 22.0f;
-    float aOriginY = mPosY + 62.0f - mAltitude;
-
-    auto SpawnStraight = [&](ProjectileType theType, int theRow)
+    // 被寒冰减速时, 头部动画也放慢一半(和身体动画一致)
+    auto ChilledRate = [&](float theRate) { return mChilledCounter > 0 ? theRate * 0.5f : theRate; };
+    auto PlayIdle = [&]()
     {
-        Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, theRow, theType);
+        if (aHeadReanim == nullptr)
+            return;
+        const char* aIdle = (mZombieType == ZombieType::ZOMBIE_SNOW_PEA_HEAD ||
+            mZombieType == ZombieType::ZOMBIE_REPEATER_HEAD) ? "anim_head_idle" : "anim_idle";
+        if (aHeadReanim->TrackExists(aIdle))
+            aHeadReanim->PlayReanim(aIdle, ReanimLoopType::REANIM_LOOP, 20, ChilledRate(15.0f));
+    };
+
+    // 叶子保护伞僵尸: 不攻击; 每次挡完子弹后把伞合上(只播一次开伞/合伞)
+    if (mZombieType == ZombieType::ZOMBIE_UMBRELLA_HEAD)
+    {
+        if (aHeadReanim != nullptr && aHeadReanim->IsAnimPlaying("anim_block") && aHeadReanim->mLoopCount > 0)
+            PlayIdle();
+        return;
+    }
+
+    // 正在啃植物时也要继续射击/投掷(与原版植物僵尸一致): 身体播啃食动画, 头部照常射击
+
+    auto PlayShooting = [&](float theRate)
+    {
+        if (aHeadReanim == nullptr)
+            return;
+        const char* aTrack = mZombieType == ZombieType::ZOMBIE_STARFRUIT_HEAD ? "anim_shoot" : "anim_shooting";
+        if (aHeadReanim->TrackExists(aTrack))
+            aHeadReanim->PlayReanim(aTrack, ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 20, ChilledRate(theRate));
+    };
+
+    // 出弹口跟随僵尸头骨的实时位置，不再从身体固定坐标凭空生成。
+    float aOriginX = mPosX + 22.0f;
+    float aOriginY = mPosY + 15.0f - mAltitude;
+    Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
+    if (aBodyReanim != nullptr)
+    {
+        int aTrackIndex = aBodyReanim->FindTrackIndex("anim_head1");
+        if (aTrackIndex >= 0)
+        {
+            ReanimatorTransform aTransform;
+            aBodyReanim->GetCurrentTransform(aTrackIndex, &aTransform);
+            aOriginX = mPosX + aTransform.mTransX - 9.0f;
+            aOriginY = mPosY + aTransform.mTransY + 6.0f - mAltitude;
+        }
+    }
+
+    auto SpawnStraight = [&](ProjectileType theType)
+    {
+        Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, theType);
         if (aProjectile != nullptr)
         {
             aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
             aProjectile->mDamageRangeFlags = 0;
         }
+        mApp->PlayFoley(FoleyType::FOLEY_THROW);
     };
 
-    switch (mZombieType)
+    auto DamageFume = [&]() -> bool
     {
-    case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
-        SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA, mRow);
-        mPhaseCounter = 150;
-        break;
-    case ZombieType::ZOMBIE_REPEATER_HEAD:
-        SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA, mRow);
-        SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA, mRow);
-        mPhaseCounter = 170;
-        break;
-    case ZombieType::ZOMBIE_THREEPEATER_HEAD:
-        for (int aRow = mRow - 1; aRow <= mRow + 1; aRow++)
-        {
-            if (aRow >= 0 && aRow < MAX_GRID_SIZE_Y)
-                SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA, aRow);
-        }
-        mPhaseCounter = 190;
-        break;
-    case ZombieType::ZOMBIE_STARFRUIT_HEAD:
-        for (int aRow = mRow - 1; aRow <= mRow + 1; aRow++)
-        {
-            if (aRow >= 0 && aRow < MAX_GRID_SIZE_Y)
-                SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_STAR, aRow);
-        }
-        mPhaseCounter = 160;
-        break;
-    case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
-    case ZombieType::ZOMBIE_KERNELPULT_HEAD:
-    case ZombieType::ZOMBIE_MELONPULT_HEAD:
-    {
-        Plant* aTargetPlant = nullptr;
-        float aBestX = -99999.0f;
+        bool aHit = false;
         Plant* aPlant = nullptr;
         while (mBoard->IteratePlants(aPlant))
         {
             if (aPlant->mDead || aPlant->mRow != mRow || aPlant->mPlantHealth <= 0)
                 continue;
-            if (aPlant->mX < mPosX && aPlant->mX > aBestX)
+            float aPlantCenterX = aPlant->mX + 40.0f;
+            if (aPlantCenterX >= mPosX - 340.0f && aPlantCenterX <= mPosX + 60.0f)
             {
-                aBestX = aPlant->mX;
-                aTargetPlant = aPlant;
+                DamagePlant(aPlant, 20);
+                aHit = true;
             }
         }
-        if (aTargetPlant != nullptr)
+        return aHit;
+    };
+    auto DamageGloom = [&]() -> bool
+    {
+        bool aHit = false;
+        Plant* aPlant = nullptr;
+        while (mBoard->IteratePlants(aPlant))
         {
+            if (aPlant->mDead || aPlant->mPlantHealth <= 0 || abs(aPlant->mRow - mRow) > 1)
+                continue;
+            if (fabsf((aPlant->mX + 40.0f) - (mPosX + 40.0f)) <= 120.0f)
+            {
+                DamagePlant(aPlant, 20);
+                aHit = true;
+            }
+        }
+        return aHit;
+    };
+
+    switch (mZombieType)
+    {
+    case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
+        if (mPhaseCounter == 35) PlayShooting(35.0f);
+        if (mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA);
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
+        break;
+
+    case ZombieType::ZOMBIE_REPEATER_HEAD:
+        if (mPhaseCounter == 60 || mPhaseCounter == 35) PlayShooting(45.0f);
+        if (mPhaseCounter == 26 || mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA);
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
+        break;
+
+    case ZombieType::ZOMBIE_THREEPEATER_HEAD:
+        if (mPhaseCounter == 1)
+        {
+            for (int aRow = mRow - 1; aRow <= mRow + 1; aRow++)
+            {
+                if (!mBoard->RowCanHaveZombies(aRow))
+                    continue;
+                float aRowOriginY = aOriginY + (aRow - mRow) * 100.0f;
+                Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aRowOriginY, mRenderOrder, aRow, ProjectileType::PROJECTILE_ZOMBIE_PEA);
+                if (aProjectile != nullptr)
+                {
+                    aProjectile->mDamageRangeFlags = 0;
+                    aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
+                }
+            }
+            mApp->PlayFoley(FoleyType::FOLEY_THROW);
+        }
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
+        break;
+
+    case ZombieType::ZOMBIE_STARFRUIT_HEAD:
+        if (mPhaseCounter == 40) PlayShooting(28.0f);
+        if (mPhaseCounter == 1)
+        {
+            const float aAngleX = cos(DEG_TO_RAD(30.0f)) * 3.33f;
+            const float aAngleY = sin(DEG_TO_RAD(30.0f)) * 3.33f;
+            for (int i = 0; i < 5; i++)
+            {
+                Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, ProjectileType::PROJECTILE_ZOMBIE_STAR);
+                if (aProjectile == nullptr)
+                    continue;
+                aProjectile->mDamageRangeFlags = 0;
+                aProjectile->mMotionType = ProjectileMotion::MOTION_STAR;
+                switch (i)
+                {
+                case 0: aProjectile->mVelX = -3.33f;   aProjectile->mVelY = 0.0f;     break;  // 正前方（向左打植物）
+                case 1: aProjectile->mVelX = 0.0f;     aProjectile->mVelY = 3.33f;    break;
+                case 2: aProjectile->mVelX = 0.0f;     aProjectile->mVelY = -3.33f;   break;
+                case 3: aProjectile->mVelX = -aAngleX; aProjectile->mVelY = aAngleY;  break;
+                case 4: aProjectile->mVelX = -aAngleX; aProjectile->mVelY = -aAngleY; break;
+                }
+            }
+            mApp->PlayFoley(FoleyType::FOLEY_THROW);
+        }
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
+        break;
+
+    case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
+    case ZombieType::ZOMBIE_KERNELPULT_HEAD:
+    case ZombieType::ZOMBIE_MELONPULT_HEAD:
+    {
+        if (mPhaseCounter == 36) PlayShooting(35.0f);
+        if (mPhaseCounter == 1)
+        {
+            // 与原版投手一致: 优先打最靠左(离脑子最近)的植物, 跳过地刺/地刺王
+            Plant* aTargetPlant = nullptr;
+            float aBestX = 99999.0f;
+            Plant* aPlant = nullptr;
+            while (mBoard->IteratePlants(aPlant))
+            {
+                if (aPlant->mDead || aPlant->mRow != mRow || aPlant->mPlantHealth <= 0)
+                    continue;
+                if (aPlant->mSeedType == SeedType::SEED_SPIKEWEED || aPlant->mSeedType == SeedType::SEED_SPIKEROCK)
+                    continue;
+                if (aPlant->mX < mPosX && aPlant->mX < aBestX)
+                {
+                    aBestX = aPlant->mX;
+                    aTargetPlant = aPlant;
+                }
+            }
+
             ProjectileType aType = ProjectileType::PROJECTILE_ZOMBIE_CABBAGE;
             if (mZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
                 aType = Rand(4) == 0 ? ProjectileType::PROJECTILE_ZOMBIE_BUTTER : ProjectileType::PROJECTILE_ZOMBIE_KERNEL;
             else if (mZombieType == ZombieType::ZOMBIE_MELONPULT_HEAD)
                 aType = ProjectileType::PROJECTILE_ZOMBIE_MELON;
 
-            Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, aType);
+            // 投掷口放在"植物头"自己的投掷位置上(和原版植物 Fire() 的坐标一致),
+            // 而不是僵尸嘴边; 头的动画(举起/投掷)会带着这个点一起动.
+            float aLobOriginX = aOriginX;
+            float aLobOriginY = aOriginY;
+            if (aHeadReanim != nullptr)
+            {
+                float aPultX = 5.0f;      // 卷心菜投手
+                float aPultY = -12.0f;
+                if (mZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
+                {
+                    aPultX = 19.0f;
+                    aPultY = -37.0f;
+                    if (aType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER)
+                    {
+                        aPultX = 12.0f;
+                        aPultY = -56.0f;
+                    }
+                }
+                else if (mZombieType == ZombieType::ZOMBIE_MELONPULT_HEAD)
+                {
+                    aPultX = 25.0f;
+                    aPultY = -46.0f;
+                }
+
+                const SexyTransform2D& aHeadMatrix = aHeadReanim->mOverlayMatrix;
+                aLobOriginX = mPosX + aHeadMatrix.m02 + aPultX * aHeadMatrix.m00 + aPultY * aHeadMatrix.m01;
+                aLobOriginY = mPosY + aHeadMatrix.m12 + aPultX * aHeadMatrix.m10 + aPultY * aHeadMatrix.m11;
+            }
+
+            // 无论前方是否有植物都要投掷(与原版豌豆僵尸一致): 没有目标时朝前方固定距离(相对僵尸位置)扔.
+            float aTargetX;
+            float aTargetY;
+            float aShadowY;
+            if (aTargetPlant != nullptr)
+            {
+                Rect aPlantRect = aTargetPlant->GetPlantRect();
+                aTargetX = aTargetPlant->mX + 40.0f;
+                aTargetY = (float)aPlantRect.mY;
+                aShadowY = aTargetPlant->mY + 67.0f;
+            }
+            else
+            {
+                aTargetX = mPosX - 320.0f;
+                if (aTargetX < 60.0f)
+                    aTargetX = 60.0f;  // 子弹顶边 targetX-30 仍需留在草坪内
+                int aTargetGridX = mBoard->PixelToGridXKeepOnBoard((int)aTargetX, 0);
+                // 无植物时目标就是本行地面线, 不能用格顶, 否则碎裂粒子会悬空约一格.
+                aTargetY = (float)mBoard->GridToPixelY(aTargetGridX, mRow) + 67.0f;
+                aShadowY = aTargetY;
+            }
+
+            // 普通投掷采用原版 Plant::Fire() 的 120 帧重力参数; 僵尸朝左, 水平速度取反.
+            // 植物已经贴在僵尸脸上时不再高抛, 用 8 帧直线把投掷物直接砸到目标上.
+            // 原版植物朝右使用 target-origin-30; 镜像朝左时该偏移也必须反号.
+            float aRangeX = aLobOriginX - aTargetX + 30.0f;
+            float aRangeY = aTargetY - aLobOriginY;
+            if (aRangeX < 40.0f)
+                aRangeX = 40.0f;
+            bool aDirectSmash = aTargetPlant != nullptr && aLobOriginX - aTargetX <= 100.0f;
+            Projectile* aProjectile = mBoard->AddProjectile(aLobOriginX, aLobOriginY, mRenderOrder, mRow, aType);
             if (aProjectile != nullptr)
             {
                 aProjectile->mProjectileAge = 0;
-                aProjectile->mVelY = aOriginY;
-                aProjectile->mShadowY = aTargetPlant->mY + 40.0f;
-                aProjectile->mCobTargetX = aTargetPlant->mX + 40.0f;
+                aProjectile->mCobTargetX = aTargetX;
                 aProjectile->mCobTargetRow = mRow;
-                aProjectile->mVelX = (aProjectile->mCobTargetX - aOriginX) / 40.0f;
-                aProjectile->mMotionType = ProjectileMotion::MOTION_LOBBED;
+                aProjectile->mShadowY = aShadowY;
+                if (aDirectSmash)
+                {
+                    aProjectile->mVelX = (aTargetX - 30.0f - aLobOriginX) / 8.0f;
+                    aProjectile->mVelY = aRangeY / 8.0f;
+                    aProjectile->mVelZ = 0.0f;
+                    aProjectile->mAccZ = 0.0f;
+                    aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
+                }
+                else
+                {
+                    aProjectile->mVelX = -aRangeX / 120.0f;
+                    aProjectile->mVelY = 0.0f;
+                    aProjectile->mVelZ = aRangeY / 120.0f - 7.0f;
+                    aProjectile->mAccZ = 0.115f;
+                    aProjectile->mMotionType = ProjectileMotion::MOTION_LOBBED;
+                }
             }
+            mApp->PlayFoley(FoleyType::FOLEY_THROW);
         }
-        mPhaseCounter = 190;
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 300; }
         break;
     }
+
     case ZombieType::ZOMBIE_FUMESHROOM_HEAD:
-    {
-        Plant* aPlant = nullptr;
-        while (mBoard->IteratePlants(aPlant))
+        if (mPhaseCounter == 50) PlayShooting(35.0f);
+        if (mPhaseCounter == 35)
         {
-            if (aPlant->mDead || aPlant->mRow != mRow || aPlant->mPlantHealth <= 0)
-                continue;
-            if (aPlant->mX < mPosX && aPlant->mX > mPosX - 260.0f)
-                DamagePlant(aPlant, 20);
+            // 从僵尸嘴部(朝左)喷出: 用一份 X 方向取反的 FumeCloud 定义, 云雾朝左飘向植物
+            float aFx = aOriginX;
+            float aFy = aOriginY + 16.0f;
+            int aRenderOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0);
+            TodParticleDefinition* aFumeDef = GetFumeCloudLeftDefinition();
+            TodParticleSystem* aFume = nullptr;
+            if (aFumeDef != nullptr && gEffectSystem != nullptr && gEffectSystem->mParticleHolder != nullptr)
+                aFume = gEffectSystem->mParticleHolder->AllocParticleSystemFromDef(aFx, aFy, aRenderOrder, aFumeDef, ParticleEffect::PARTICLE_FUMECLOUD);
+            if (aFume == nullptr)
+                mApp->AddTodParticle(aFx, aFy, aRenderOrder, ParticleEffect::PARTICLE_FUMECLOUD);
         }
-        mApp->PlayFoley(FoleyType::FOLEY_FUME);
-        mPhaseCounter = 150;
+        if (mPhaseCounter == 1 && DamageFume()) mApp->PlayFoley(FoleyType::FOLEY_FUME);
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
         break;
-    }
+
     case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
-    {
-        Plant* aPlant = nullptr;
-        while (mBoard->IteratePlants(aPlant))
-        {
-            if (aPlant->mDead || aPlant->mPlantHealth <= 0)
-                continue;
-            if (abs(aPlant->mRow - mRow) <= 1 && fabsf(aPlant->mX - mPosX) <= 120.0f)
-                DamagePlant(aPlant, 20);
-        }
-        mApp->PlayFoley(FoleyType::FOLEY_FUME);
-        mPhaseCounter = 160;
+        // 初始 mPhaseCounter=200, 首次更新时已经自减到 199, 所以这里用 199 触发射击动画
+        if (mPhaseCounter == 199) PlayShooting(14.0f);
+        if (mPhaseCounter == 136 || mPhaseCounter == 108 || mPhaseCounter == 80 || mPhaseCounter == 52)
+            mApp->AddTodParticle(mPosX + 40.0f, mPosY + 40.0f, Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0), ParticleEffect::PARTICLE_GLOOMCLOUD);
+        if (mPhaseCounter == 126 || mPhaseCounter == 98 || mPhaseCounter == 70 || mPhaseCounter == 42)
+            DamageGloom();
+        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 200; }
         break;
-    }
+
     default:
         break;
     }
@@ -10297,9 +10640,28 @@ void Zombie::DieWithLoot()
     DropLoot();
 }
 
-// 倭瓜击杀的动画表现(不改动伤害结算): 取消倒下死亡动画, 改为压扁图案停留后消失
-void Zombie::Squish()
+// 压扁快照所有权登记表: MakeSquishedZombieFrame 生成的图必须经由此表释放.
+// 这样即使僵尸对象被异常回收/复用导致 mSquishedImage 变成野指针, 也不会执行非法 delete.
+static std::set<MemoryImage*> gSquishedImages;
+
+void Zombie::RegisterSquishedImage(MemoryImage* theImage)
 {
+	if (theImage != nullptr)
+		gSquishedImages.insert(theImage);
+}
+
+void Zombie::ReleaseSquishedImage(MemoryImage*& theImage)
+{
+	if (theImage == nullptr)
+		return;
+
+	if (gSquishedImages.erase(theImage) != 0)
+		delete theImage;
+	theImage = nullptr;
+}
+
+// 倭瓜击杀的动画表现(不改动伤害结算): 取消倒下死亡动画, 改为压扁图案停留后消失
+void Zombie::Squish(){
 	if (mDead || mSquished)
 		return;
 
@@ -10314,8 +10676,7 @@ void Zombie::Squish()
 
 		mSquished = true;
 		mSquishedCountdown = 30;
-		delete mSquishedImage;
-		mSquishedImage = nullptr;
+		ReleaseSquishedImage(mSquishedImage);
 		mZombiePhase = ZombiePhase::PHASE_ZOMBIE_NORMAL;
 		return;
 	}
@@ -10346,10 +10707,12 @@ void Zombie::Squish()
 		mApp->PlayFoley(FoleyType::FOLEY_THUMP);
 
 	// 捕获实时姿态快照(含当前防具/朝向/体型)作为压扁图案, 再冻结阶段
-	delete mSquishedImage;
-	mSquishedImage = nullptr;
+	ReleaseSquishedImage(mSquishedImage);
 	if (mBodyReanimID != ReanimationID::REANIMATIONID_NULL)
+	{
 		mSquishedImage = mApp->mReanimatorCache->MakeSquishedZombieFrame(this);
+		RegisterSquishedImage(mSquishedImage);
+	}
 	mZombiePhase = ZombiePhase::PHASE_ZOMBIE_NORMAL;
 }
 
@@ -11405,9 +11768,12 @@ float Zombie::GetPosYBasedOnRow(int theRow)
 //0x531930
 Zombie::~Zombie()
 {
+    // 防御性检查: 僵尸对象若被异常回收复用, 字段内容可能是任意值;
+    // 这里避免用非法僵尸类型去找音效, 并把压扁快照交给所有权登记表释放.
+    if (mZombieType >= 0 && (int)mZombieType < (int)NUM_ZOMBIE_TYPES)
+        StopZombieSound();
     AttachmentDie(mAttachmentID);
-    StopZombieSound();
-    delete mSquishedImage;
+    ReleaseSquishedImage(mSquishedImage);
 }
 
 //0x531990

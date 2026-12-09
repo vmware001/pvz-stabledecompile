@@ -205,6 +205,8 @@ public:
     ReanimationID           mSpecialReanimID;
     int                     mLastStandFlagPlaced;
     float                   mRad;
+    int                     mChilledCounter;                // 寒冰植物僵尸: 植物攻击速度减半的剩余时间
+    int                     mButteredCounter;               // 黄油植物僵尸: 植物停止行动的剩余时间
 
 public:
     Plant();

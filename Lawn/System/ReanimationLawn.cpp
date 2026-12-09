@@ -919,6 +919,31 @@ MemoryImage* ReanimatorCache::MakeCachedZombieFrame(ZombieType theZombieType)
 
 		aReanim.Draw(&aMemoryGraphics);
 	}
+	else if (theZombieType >= ZombieType::ZOMBIE_SNOW_PEA_HEAD && theZombieType <= ZombieType::ZOMBIE_STARFRUIT_HEAD)
+	{
+		// 新增植物僵尸卡: 与实体共用植物头挂载逻辑, 再缓存整张僵尸快照.
+		Reanimation aReanim;
+		aReanim.ReanimationInitializeType(aPosX, aPosY, aZombieDef.mReanimationType);
+		aReanim.OverrideScale(scale, scale);
+		aReanim.mIsAttachment = true;
+		aReanim.SetFramesForLayer("anim_idle");
+		Zombie::SetupReanimLayers(&aReanim, aUseZombieType);
+		Reanimation* aHeadReanim = Zombie::AttachPlantZombieHead(&aReanim, aUseZombieType, scale);
+
+		ReanimatorTrackInstance* aTrackInstance = aReanim.GetTrackInstanceByName("anim_head1");
+		if (aTrackInstance != nullptr)
+		{
+			SexyTransform2D aOverlayMatrix;
+			aReanim.GetAttachmentOverlayMatrix(aReanim.FindTrackIndex("anim_head1"), aOverlayMatrix);
+			AttachmentUpdateAndSetMatrix(aTrackInstance->mAttachmentID, aOverlayMatrix);
+		}
+		// 三线射手的三个头是"挂在头部动画上的附件", 只更新头的矩阵还不够, 还要让头部动画
+		// 把自己的镜像矩阵传播给这三个头, 否则缓存/预览图里三个头会朝反方向(未镜像).
+		if (aHeadReanim != nullptr)
+			aHeadReanim->Update();
+
+		aReanim.Draw(&aMemoryGraphics);
+	}
 	else if (aZombieDef.mReanimationType == ReanimationType::REANIM_ZOMBIE)
 	{
 		Reanimation aReanim;

@@ -142,14 +142,13 @@ void Sexy::SetAppDataFolder(const std::string& thePath)
 	if (CheckForVista())
 	{
 		std::string aPath = thePath;
-#ifdef _DEBUG
-		// 测试用: PVZ_USERDATA 覆盖存档/配置目录(便于在受限环境下验证存档链路)
+		// 测试用: PVZ_USERDATA 覆盖存档/配置目录(便于在受限环境下验证存档链路).
+		// Debug 与 Release 都生效(仅当环境变量显式设置时), 避免本地测试触碰真实存档.
 		{
 			const char* aTestDir = getenv("PVZ_USERDATA");
 			if (aTestDir != nullptr && aTestDir[0] != 0)
 				aPath = aTestDir;
 		}
-#endif
 		if (!aPath.empty())
 		{
 			if (aPath[aPath.length() - 1] != '\\' && aPath[aPath.length() - 1] != '/')

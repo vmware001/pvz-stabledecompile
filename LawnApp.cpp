@@ -4017,14 +4017,21 @@ void LawnApp::LoadingCompleted()
 	}
 	else
 	{
+		bool aTestArgsAllowed = false;
 #if defined(_DEBUG) || defined(__ANDROID__)
+		aTestArgsAllowed = true;
+#else
+		// Release 默认屏蔽测试参数; 仅在显式设置 PVZ_TEST_ARGS=1 时放行, 供本地调试/压测使用.
+		const char* aTestArgsEnv = getenv("PVZ_TEST_ARGS");
+		aTestArgsAllowed = aTestArgsEnv != nullptr && aTestArgsEnv[0] == '1';
+#endif
 		// Android has no command line for `--iz-*`; the release build keeps this
 		// test-only shortcut because the args come from
 		// files/pvz_args.txt (adb push) or `am start --es pvzargs ...`
 		// (see GetCommandLineA in PortableWin32.cpp).  The shortcut only fires
 		// when one of the switches is explicitly present.
 		// 全新安装(空 userdata, 无档案)时 mPlayerInfo 为空, 走 IZE 快捷入口会在 PreNewGame 里崩溃, 这里退回正常菜单
-		if (mPlayerInfo != nullptr && (strstr(GetCommandLineA(), "--iz-endless") != nullptr || strstr(GetCommandLineA(), "--iz-full-flowers") != nullptr || strstr(GetCommandLineA(), "--iz-strengthened") != nullptr || strstr(GetCommandLineA(), "--iz-enhanced") != nullptr || strstr(GetCommandLineA(), "--iz-pool-night") != nullptr || strstr(GetCommandLineA(), "--iz-roof-night") != nullptr || strstr(GetCommandLineA(), "--iz-plant-zombies") != nullptr))
+		if (aTestArgsAllowed && mPlayerInfo != nullptr && (strstr(GetCommandLineA(), "--iz-endless") != nullptr || strstr(GetCommandLineA(), "--iz-full-flowers") != nullptr || strstr(GetCommandLineA(), "--iz-strengthened") != nullptr || strstr(GetCommandLineA(), "--iz-enhanced") != nullptr || strstr(GetCommandLineA(), "--iz-pool-night") != nullptr || strstr(GetCommandLineA(), "--iz-roof-night") != nullptr || strstr(GetCommandLineA(), "--iz-plant-zombies") != nullptr))
 		{
 			KillBoard();
 			GameMode aMode = GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS;
@@ -4046,7 +4053,6 @@ void LawnApp::LoadingCompleted()
 			StartPlaying();
 			return;
 		}
-#endif
 		ShowGameSelector();
 	}
 }

@@ -4807,14 +4807,14 @@ ZombieType Challenge::IZombieSeedTypeToZombieType(SeedType theSeedType)
 		case SEED_GLOOMSHROOM:   return ZOMBIE_GLOOMSHROOM_HEAD;
 		case SEED_CABBAGEPULT:   return ZOMBIE_CABBAGEPULT_HEAD;
 		case SEED_STARFRUIT:     return ZOMBIE_STARFRUIT_HEAD;
-		// 原版 6 种植物僵尸, 继续用植物卡
+		// 旧测试存档中的植物编号映射保留兼容；当前卡槽已全部改用独立僵尸卡。
 		case SEED_CACTUS:        return ZOMBIE_PEA_HEAD;
 		case SEED_BLOVER:        return ZOMBIE_WALLNUT_HEAD;
 		case SEED_SPLITPEA:      return ZOMBIE_JALAPENO_HEAD;
 		case SEED_GATLINGPEA:    return ZOMBIE_GATLING_HEAD;
 		case SEED_PUMPKINSHELL:  return ZOMBIE_SQUASH_HEAD;
 		case SEED_MAGNETSHROOM:  return ZOMBIE_TALLNUT_HEAD;
-		default:                 return (ZombieType)theSeedType;
+		default:                 break;   // 独立植物僵尸卡继续走下方通用映射
 		}
 	}
 
@@ -4847,6 +4847,22 @@ ZombieType Challenge::IZombieSeedTypeToZombieType(SeedType theSeedType)
 	case SEED_ZOMBIE_DANCER:		return ZOMBIE_DANCER;
 	case SEED_ZOMBIE_GARGANTUAR:	return ZOMBIE_GARGANTUAR;
 	case SEED_ZOMBIE_IMP:			return ZOMBIE_IMP;
+	case SEED_ZOMBIE_PEA_HEAD:		return ZOMBIE_PEA_HEAD;
+	case SEED_ZOMBIE_SQUASH_HEAD:	return ZOMBIE_SQUASH_HEAD;
+	case SEED_ZOMBIE_FUMESHROOM_HEAD:	return ZOMBIE_FUMESHROOM_HEAD;
+	case SEED_ZOMBIE_GATLING_HEAD:	return ZOMBIE_GATLING_HEAD;
+	case SEED_ZOMBIE_CABBAGEPULT_HEAD:	return ZOMBIE_CABBAGEPULT_HEAD;
+	case SEED_ZOMBIE_KERNELPULT_HEAD:	return ZOMBIE_KERNELPULT_HEAD;
+	case SEED_ZOMBIE_UMBRELLA_HEAD:	return ZOMBIE_UMBRELLA_HEAD;
+	case SEED_ZOMBIE_STARFRUIT_HEAD:	return ZOMBIE_STARFRUIT_HEAD;
+	case SEED_ZOMBIE_JALAPENO_HEAD:	return ZOMBIE_JALAPENO_HEAD;
+	case SEED_ZOMBIE_GLOOMSHROOM_HEAD:	return ZOMBIE_GLOOMSHROOM_HEAD;
+	case SEED_ZOMBIE_WALLNUT_HEAD:	return ZOMBIE_WALLNUT_HEAD;
+	case SEED_ZOMBIE_SNOW_PEA_HEAD:	return ZOMBIE_SNOW_PEA_HEAD;
+	case SEED_ZOMBIE_TALLNUT_HEAD:	return ZOMBIE_TALLNUT_HEAD;
+	case SEED_ZOMBIE_REPEATER_HEAD:	return ZOMBIE_REPEATER_HEAD;
+	case SEED_ZOMBIE_MELONPULT_HEAD:	return ZOMBIE_MELONPULT_HEAD;
+	case SEED_ZOMBIE_THREEPEATER_HEAD:	return ZOMBIE_THREEPEATER_HEAD;
 	default:						/*TOD_ASSERT();*/ return ZOMBIE_NORMAL;
 	}
 }
@@ -6077,18 +6093,21 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
 		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
 
-		// 坚果墙 + 高坚果 合计 <= 3 (这里固定合共 3 棵; 两种都至少 1 棵)
-		int aWallTotal = 3;
-		int aTallnutCount = RandRangeInt(1, 2);
+		// 坚果墙/高坚果: 完整沿用黑夜加强版综合阵规则 — 总数 1 棵随机格,
+		// 第 1~10 关固定坚果墙, 第 11 关起 50% 升级为高坚果.
+		int aWallTotal = 1;
+		int aTallnutCount = (mSurvivalStage >= 10 && Rand(100) < 50) ? 1 : 0;
 		int aWallnutCount = aWallTotal - aTallnutCount;
-		IZombiePlacePlants(SEED_WALLNUT, aWallnutCount, -1);
-		IZombiePlacePlants(SEED_TALLNUT, aTallnutCount, -1);
+		if (aWallnutCount > 0)
+			IZombiePlacePlants(SEED_WALLNUT, aWallnutCount, -1);
+		if (aTallnutCount > 0)
+			IZombiePlacePlants(SEED_TALLNUT, aTallnutCount, -1);
 
 		// 倭瓜 2~3 棵
 		int aSquashCount = RandRangeInt(2, 3);
 		IZombiePlacePlants(SEED_SQUASH, aSquashCount, -1);
 
-		// 剩余主体 = 25 - 8 - 3 - 倭瓜; 植物池按权重随机(包含新植物僵尸对应的植物)
+		// 剩余主体 = 25 - 8 - 1(坚果) - 倭瓜; 植物池按权重随机(包含新植物僵尸对应的植物)
 		int aAttackers = 25 - (aSunflowerCount + aPuffshroomCount) - aWallTotal - aSquashCount;
 		const SeedType aAttackerTypes[] = {
 			SEED_PEASHOOTER, SEED_REPEATER, SEED_GATLINGPEA, SEED_SNOWPEA, SEED_FUMESHROOM,
@@ -6097,7 +6116,7 @@ void Challenge::IZombieInitLevel()
 		};
 		const int aAttackerWeights[] = { 15, 10, 6, 12, 8, 8, 8, 8, 6, 5, 5, 4 };
 		int aTypeCounts[LENGTH(aAttackerTypes)] = {0};
-		// 每种至少 1 棵(共 12 种; 不够时按权重补齐, 实际每关 10~13 棵输出)
+		// 每种至少 1 棵(共 12 种; 剩余 1~2 棵按权重补, 实际每关 13~14 棵输出)
 		for (int i = 0; i < LENGTH(aAttackerTypes) && i < aAttackers; i++)
 			aTypeCounts[i] = 1;
 		int aRemaining = aAttackers - min((int)LENGTH(aAttackerTypes), aAttackers);
@@ -6483,24 +6502,10 @@ bool Challenge::IsIZombiePlantSeed(SeedType theSeedType)
 //0x42B530
 bool Challenge::IsZombieSeedType(SeedType theSeedType)
 {
-	return 
+	return
 		theSeedType == SEED_ZOMBIQUARIUM_SNORKLE ||
 		theSeedType == SEED_ZOMBIQUARIUM_TROPHY ||
-		theSeedType == SEED_ZOMBIE_NORMAL ||
-		theSeedType == SEED_ZOMBIE_TRAFFIC_CONE ||
-		theSeedType == SEED_ZOMBIE_POLEVAULTER ||
-		theSeedType == SEED_ZOMBIE_PAIL ||
-		theSeedType == SEED_ZOMBIE_LADDER ||
-		theSeedType == SEED_ZOMBIE_DIGGER ||
-		theSeedType == SEED_ZOMBIE_BUNGEE ||
-		theSeedType == SEED_ZOMBIE_FOOTBALL ||
-		theSeedType == SEED_ZOMBIE_BALLOON ||
-		theSeedType == SEED_ZOMBIE_SCREEN_DOOR ||
-		theSeedType == SEED_ZOMBONI ||
-		theSeedType == SEED_ZOMBIE_POGO ||
-		theSeedType == SEED_ZOMBIE_DANCER ||
-		theSeedType == SEED_ZOMBIE_GARGANTUAR ||
-		theSeedType == SEED_ZOMBIE_IMP;
+		(theSeedType >= SEED_ZOMBIE_NORMAL && theSeedType <= SEED_ZOMBIE_THREEPEATER_HEAD);
 }
 
 //0x42B590
