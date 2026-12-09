@@ -102,6 +102,28 @@ int gIZombiePlantCosts[33] = {
 
 int* GetIZombiePlantCosts(GameMode theMode)
 {
+    // 2026-12-09: IZE Plant Zombies 模式专用价格表(索引=植物卡种子编号).
+    static int aPlantZombieModeCosts[48] = {0};
+    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+    {
+        aPlantZombieModeCosts[(int)SEED_SNOWPEA] = 175;
+        aPlantZombieModeCosts[(int)SEED_REPEATER] = 200;
+        aPlantZombieModeCosts[(int)SEED_FUMESHROOM] = 75;
+        aPlantZombieModeCosts[(int)SEED_THREEPEATER] = 325;
+        aPlantZombieModeCosts[(int)SEED_KERNELPULT] = 100;
+        aPlantZombieModeCosts[(int)SEED_UMBRELLA] = 100;
+        aPlantZombieModeCosts[(int)SEED_MELONPULT] = 300;
+        aPlantZombieModeCosts[(int)SEED_GLOOMSHROOM] = 150;
+        aPlantZombieModeCosts[(int)SEED_CABBAGEPULT] = 100;
+        aPlantZombieModeCosts[(int)SEED_STARFRUIT] = 125;
+        aPlantZombieModeCosts[(int)SEED_CACTUS] = 50;
+        aPlantZombieModeCosts[(int)SEED_BLOVER] = 150;
+        aPlantZombieModeCosts[(int)SEED_SPLITPEA] = 125;
+        aPlantZombieModeCosts[(int)SEED_GATLINGPEA] = 100;
+        aPlantZombieModeCosts[(int)SEED_PUMPKINSHELL] = 50;
+        aPlantZombieModeCosts[(int)SEED_MAGNETSHROOM] = 200;
+        return aPlantZombieModeCosts;
+    }
     if (theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
         theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
         return gIZombiePlantCosts;
@@ -6696,6 +6718,11 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
             return 50;
     }
 
+    if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&
+        theSeedType >= SeedType::SEED_PEASHOOTER && theSeedType <= SeedType::SEED_IMITATER)
+    {
+        return GetIZombiePlantCosts(gLawnApp->mGameMode)[(int)theSeedType];
+    }
     if (gLawnApp->IsEndlessIZombie(gLawnApp->mGameMode) && theSeedType >= SeedType::SEED_PEASHOOTER && theSeedType <= SeedType::SEED_CABBAGEPULT)
     {
         return GetIZombiePlantCosts(gLawnApp->mGameMode)[(int)theSeedType];

@@ -77,6 +77,7 @@ public:
     void                    CheckForCollision();
     Zombie*                 FindCollisionTarget();
     void                    UpdateLobMotion();
+    void                    UpdateZombieLobbedProjectile();
     void                    CheckForHighGround();
     bool                    CantHitHighGround();
     void                    DoSplashDamage(Zombie* theZombie);

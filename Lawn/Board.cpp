@@ -1893,16 +1893,28 @@ void Board::InitLevel()
 	}
 	else if (aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 	{
-		TOD_ASSERT(mSeedBank->mNumPackets == 6);
-		// 6 张卡 => 6 种植物僵尸: 仙人掌卡=豌豆射手僵尸, 三叶草卡=坚果墙僵尸,
-		// 裂荚卡=火爆辣椒僵尸, 杨桃卡=机枪豌豆僵尸, 南瓜头卡=窝瓜僵尸, 磁力菇卡=高坚果僵尸.
-		// 按当前模式实际阳光价格升序: 50(仙人掌/南瓜头), 100(杨桃), 125(裂荚), 150(三叶草), 200(磁力菇)
-		mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_CACTUS);
-		mSeedBank->mSeedPackets[1].SetPacketType(SeedType::SEED_PUMPKINSHELL);
-		mSeedBank->mSeedPackets[2].SetPacketType(SeedType::SEED_STARFRUIT);
-		mSeedBank->mSeedPackets[3].SetPacketType(SeedType::SEED_SPLITPEA);
-		mSeedBank->mSeedPackets[4].SetPacketType(SeedType::SEED_BLOVER);
-		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_MAGNETSHROOM);
+		TOD_ASSERT(mSeedBank->mNumPackets == 16);
+		// 16 张植物僵尸卡(10 新 + 原版 6), 先按价格升序排好.
+		const SeedType aPlantZombiePackets[16] = {
+			SeedType::SEED_CACTUS,        // 50  豌豆射手僵尸
+			SeedType::SEED_PUMPKINSHELL,  // 50  窝瓜僵尸
+			SeedType::SEED_FUMESHROOM,    // 75  大喷菇僵尸(新)
+			SeedType::SEED_GATLINGPEA,    // 100 机枪豌豆僵尸
+			SeedType::SEED_CABBAGEPULT,   // 100 卷心菜投手僵尸(新)
+			SeedType::SEED_KERNELPULT,    // 100 玉米投手僵尸(新)
+			SeedType::SEED_UMBRELLA,      // 100 叶子保护伞僵尸(新)
+			SeedType::SEED_STARFRUIT,     // 125 杨桃僵尸(新)
+			SeedType::SEED_SPLITPEA,      // 125 火爆辣椒僵尸
+			SeedType::SEED_GLOOMSHROOM,   // 150 忧郁蘑菇僵尸(新)
+			SeedType::SEED_BLOVER,        // 150 坚果墙僵尸
+			SeedType::SEED_SNOWPEA,       // 175 寒冰射手僵尸(新)
+			SeedType::SEED_MAGNETSHROOM,  // 200 高坚果僵尸
+			SeedType::SEED_REPEATER,      // 200 双发射手僵尸(新)
+			SeedType::SEED_MELONPULT,     // 300 西瓜投手僵尸(新)
+			SeedType::SEED_THREEPEATER,   // 325 三线射手僵尸(新)
+		};
+		for (int i = 0; i < 16; i++)
+			mSeedBank->mSeedPackets[i].SetPacketType(aPlantZombiePackets[i]);
 	}
 	else if (mApp->IsEndlessIZombie(aGameMode))
 	{
@@ -10970,10 +10982,6 @@ int Board::GetNumSeedsInBank()
 	if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_9)
 	{
 		return 8;
-	}
-	if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
-	{
-		return 6;   // 植物僵尸模式: 卡槽只有 6 张植物僵尸卡
 	}
 	if (mApp->IsEndlessIZombie(mApp->mGameMode))
 	{

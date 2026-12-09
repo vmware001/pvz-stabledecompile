@@ -4792,6 +4792,32 @@ void Challenge::PuzzleNextStageClear()
 //0x42A040
 ZombieType Challenge::IZombieSeedTypeToZombieType(SeedType theSeedType)
 {
+	// 2026-12-09: IZE Plant Zombies 模式专用映射(新植物僵尸); 其它模式保持原逻辑.
+	if (gLawnApp != nullptr && gLawnApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+	{
+		switch (theSeedType)
+		{
+		case SEED_SNOWPEA:       return ZOMBIE_SNOW_PEA_HEAD;
+		case SEED_REPEATER:      return ZOMBIE_REPEATER_HEAD;
+		case SEED_FUMESHROOM:    return ZOMBIE_FUMESHROOM_HEAD;
+		case SEED_THREEPEATER:   return ZOMBIE_THREEPEATER_HEAD;
+		case SEED_KERNELPULT:    return ZOMBIE_KERNELPULT_HEAD;
+		case SEED_UMBRELLA:      return ZOMBIE_UMBRELLA_HEAD;
+		case SEED_MELONPULT:     return ZOMBIE_MELONPULT_HEAD;
+		case SEED_GLOOMSHROOM:   return ZOMBIE_GLOOMSHROOM_HEAD;
+		case SEED_CABBAGEPULT:   return ZOMBIE_CABBAGEPULT_HEAD;
+		case SEED_STARFRUIT:     return ZOMBIE_STARFRUIT_HEAD;
+		// 原版 6 种植物僵尸, 继续用植物卡
+		case SEED_CACTUS:        return ZOMBIE_PEA_HEAD;
+		case SEED_BLOVER:        return ZOMBIE_WALLNUT_HEAD;
+		case SEED_SPLITPEA:      return ZOMBIE_JALAPENO_HEAD;
+		case SEED_GATLINGPEA:    return ZOMBIE_GATLING_HEAD;
+		case SEED_PUMPKINSHELL:  return ZOMBIE_SQUASH_HEAD;
+		case SEED_MAGNETSHROOM:  return ZOMBIE_TALLNUT_HEAD;
+		default:                 return (ZombieType)theSeedType;
+		}
+	}
+
 	if (theSeedType >= SEED_PEASHOOTER && theSeedType <= SEED_CABBAGEPULT)
 	{
 		// IZE 植物编号卡: 种子编号直接当僵尸编号用(所以 30 号南瓜头=倭瓜僵尸)
@@ -6062,29 +6088,40 @@ void Challenge::IZombieInitLevel()
 		int aSquashCount = RandRangeInt(2, 3);
 		IZombiePlacePlants(SEED_SQUASH, aSquashCount, -1);
 
-		// 剩余主体 = 25 - 8 - 3 - 倭瓜; 输出植物每种至少 1 棵, 其余按权重随机:
-		// 豌豆 40% / 机枪 25% / 寒冰 20% / 大喷菇 15%
+		// 剩余主体 = 25 - 8 - 3 - 倭瓜; 植物池按权重随机(包含新植物僵尸对应的植物)
 		int aAttackers = 25 - (aSunflowerCount + aPuffshroomCount) - aWallTotal - aSquashCount;
-		int aPeaCount = 1;
-		int aGatlingCount = 1;
-		int aSnowCount = 1;
-		int aFumeCount = 1;
-		for (int aIndex = 0; aIndex < aAttackers - 4; aIndex++)
+		const SeedType aAttackerTypes[] = {
+			SEED_PEASHOOTER, SEED_REPEATER, SEED_GATLINGPEA, SEED_SNOWPEA, SEED_FUMESHROOM,
+			SEED_THREEPEATER, SEED_CABBAGEPULT, SEED_KERNELPULT, SEED_MELONPULT, SEED_STARFRUIT,
+			SEED_GLOOMSHROOM, SEED_UMBRELLA
+		};
+		const int aAttackerWeights[] = { 15, 10, 6, 12, 8, 8, 8, 8, 6, 5, 5, 4 };
+		int aTypeCounts[LENGTH(aAttackerTypes)] = {0};
+		// 每种至少 1 棵(共 12 种; 不够时按权重补齐, 实际每关 10~13 棵输出)
+		for (int i = 0; i < LENGTH(aAttackerTypes) && i < aAttackers; i++)
+			aTypeCounts[i] = 1;
+		int aRemaining = aAttackers - min((int)LENGTH(aAttackerTypes), aAttackers);
+		for (int aIndex = 0; aIndex < aRemaining; aIndex++)
 		{
-			int aPick = Rand(100);
-			if (aPick < 40)
-				aPeaCount++;
-			else if (aPick < 65)
-				aGatlingCount++;
-			else if (aPick < 85)
-				aSnowCount++;
-			else
-				aFumeCount++;
+			int aTotalWeight = 0;
+			for (int i = 0; i < LENGTH(aAttackerTypes); i++)
+				aTotalWeight += aAttackerWeights[i];
+			int aPick = Rand(aTotalWeight);
+			for (int i = 0; i < LENGTH(aAttackerTypes); i++)
+			{
+				if (aPick < aAttackerWeights[i])
+				{
+					aTypeCounts[i]++;
+					break;
+				}
+				aPick -= aAttackerWeights[i];
+			}
 		}
-		IZombiePlacePlantsEvenly(SEED_PEASHOOTER, aPeaCount, -1);
-		IZombiePlacePlantsEvenly(SEED_GATLINGPEA, aGatlingCount, -1);
-		IZombiePlacePlantsEvenly(SEED_SNOWPEA, aSnowCount, -1);
-		IZombiePlacePlantsEvenly(SEED_FUMESHROOM, aFumeCount, -1);
+		for (int i = 0; i < LENGTH(aAttackerTypes); i++)
+		{
+			if (aTypeCounts[i] > 0)
+				IZombiePlacePlantsEvenly(aAttackerTypes[i], aTypeCounts[i], -1);
+		}
 		break;
 	}
 	case GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS:

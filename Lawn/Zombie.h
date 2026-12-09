@@ -404,7 +404,10 @@ public:
     void                            RemoveColdEffects();
     void                            BossHeadSpitEffect();
     void                            DrawBossFireBall(Graphics* g, const ZombieDrawPosition& theDrawPos);
-    void                            UpdateZombiePeaHead();
+    void                            SetupPlantZombieHead(ReanimationType theReanimType, float theOffsetX, float theOffsetY, float theScale);
+void                            UpdateZombiePlantHead();
+void                            DamagePlant(Plant* thePlant, int theDamage);
+void                            UpdateZombiePeaHead();
     void                            UpdateZombieJalapenoHead();
     void                            ApplyBossSmokeParticles(bool theEnable);
     void                            UpdateZombiquarium();

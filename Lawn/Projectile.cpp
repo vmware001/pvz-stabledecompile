@@ -30,6 +30,12 @@ ProjectileDefinition gProjectileDefinition[] = {  //0x69F1C0
 	{ ProjectileType::PROJECTILE_COBBIG,        0,  300 },
 	{ ProjectileType::PROJECTILE_BUTTER,        0,  40  },
 	{ ProjectileType::PROJECTILE_ZOMBIE_PEA,    0,  20  },
+	{ ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA, 0, 20 },
+	{ ProjectileType::PROJECTILE_ZOMBIE_STAR,   0,  20  },
+	{ ProjectileType::PROJECTILE_ZOMBIE_CABBAGE,0,  40  },
+	{ ProjectileType::PROJECTILE_ZOMBIE_KERNEL, 0,  20  },
+	{ ProjectileType::PROJECTILE_ZOMBIE_BUTTER, 0,  40  },
+	{ ProjectileType::PROJECTILE_ZOMBIE_MELON,  0,  80  },
 #ifdef _PIERCING_CACTUS
 	{ ProjectileType::PROJECTILE_PIERCE_SPIKE,  0,  20  },
 #endif
@@ -40,6 +46,49 @@ ProjectileDefinition gProjectileDefinition[] = {  //0x69F1C0
 };
 
 static void IZEPlantDropSunOnRangedDamage(Board* theBoard, Plant* thePlant, int theDamage);   // IZE 向日葵被远程攻击掉血时掉阳光
+
+// 2026-12-09: 新增植物僵尸的子弹判定
+static bool IsZombieStraightPlantProjectile(ProjectileType theType)
+{
+	return theType == ProjectileType::PROJECTILE_ZOMBIE_PEA ||
+		theType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA ||
+		theType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
+}
+
+static bool IsZombieLobbedProjectile(ProjectileType theType)
+{
+	return theType == ProjectileType::PROJECTILE_ZOMBIE_CABBAGE ||
+		theType == ProjectileType::PROJECTILE_ZOMBIE_KERNEL ||
+		theType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER ||
+		theType == ProjectileType::PROJECTILE_ZOMBIE_MELON;
+}
+
+// 叶子保护伞僵尸: 同排附近有它就挡下投手类子弹(射手类不挡)
+static bool HasUmbrellaZombieProtection(Board* theBoard, int theRow, float theX)
+{
+	if (theBoard == nullptr)
+		return false;
+	Zombie* aZombie = nullptr;
+	while (theBoard->IterateZombies(aZombie))
+	{
+		if (aZombie->mDead || aZombie->mZombieType != ZombieType::ZOMBIE_UMBRELLA_HEAD || aZombie->mRow != theRow)
+			continue;
+		if (fabsf(aZombie->mPosX + 40.0f - theX) <= 110.0f)
+			return true;
+	}
+	return false;
+}
+
+static void DamagePlantByZombieProjectile(Plant* thePlant, int theDamage)
+{
+	if (thePlant == nullptr || thePlant->mDead || thePlant->mPlantHealth <= 0)
+		return;
+	thePlant->mPlantHealth -= theDamage;
+	thePlant->mEatenFlashCountdown = max(thePlant->mEatenFlashCountdown, 25);
+	if (thePlant->mPlantHealth <= 0)
+		thePlant->Die();
+}
+
 
 Projectile::Projectile()
 {
@@ -248,7 +297,7 @@ Plant* Projectile::FindCollisionTargetPlant()
 		if (aPlant->mRow != mRow || aPlant->mBurnedCounter != -1)
 			continue;
 
-		if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA)
+		if (IsZombieStraightPlantProjectile(mProjectileType))
 		{
 			if (aPlant->mSeedType == SeedType::SEED_PUFFSHROOM ||
 				aPlant->mSeedType == SeedType::SEED_SEASHROOM ||
@@ -270,7 +319,7 @@ Plant* Projectile::FindCollisionTargetPlant()
 		Rect aPlantRect = aPlant->GetPlantRect();
 		if (GetRectOverlap(aProjectileRect, aPlantRect) > 8)
 		{
-			if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA)
+			if (IsZombieStraightPlantProjectile(mProjectileType))
 			{
 				Plant* aPlant2 = mBoard->GetTopPlantAt(aPlant->mPlantCol, aPlant->mRow, PlantPriority::TOPPLANT_EATING_ORDER);
 				if (aPlant2 && (aPlant2->mSeedType == SeedType::SEED_PUFFSHROOM ||
@@ -459,7 +508,7 @@ void Projectile::CheckForCollision()
 		return;
 	}
 
-	if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA)
+	if (IsZombieStraightPlantProjectile(mProjectileType))
 	{
 		Plant* aPlant = FindCollisionTargetPlant();
 		if (aPlant)
@@ -468,9 +517,14 @@ void Projectile::CheckForCollision()
 			IZEPlantDropSunOnRangedDamage(mBoard, aPlant, aProjectileDef.mDamage);
 			aPlant->mPlantHealth -= aProjectileDef.mDamage;
 			aPlant->mEatenFlashCountdown = max(aPlant->mEatenFlashCountdown, 25);
+			if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA)
+				aPlant->mLaunchCounter = max(aPlant->mLaunchCounter, 100);
+			if (aPlant->mPlantHealth <= 0)
+				aPlant->Die();
 
 			mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
-			TodParticleSystem* aParticle = mApp->AddTodParticle(mPosX - 3.0f, mPosY + 17.0f, mRenderOrder + 1, ParticleEffect::PARTICLE_PEA_SPLAT);
+			ParticleEffect aEffect = (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA) ? ParticleEffect::PARTICLE_ICE_TRAP_RELEASE : ParticleEffect::PARTICLE_PEA_SPLAT;
+			TodParticleSystem* aParticle = mApp->AddTodParticle(mPosX - 3.0f, mPosY + 17.0f, mRenderOrder + 1, aEffect);
 			if (aParticle)
 			{
 				aParticle->OverrideColor(nullptr, mOverrideColor);
@@ -482,6 +536,7 @@ void Projectile::CheckForCollision()
 			}
 			Die();
 		}
+		return;
 	}
 
 	Zombie* aZombie = FindCollisionTarget();
@@ -489,6 +544,19 @@ void Projectile::CheckForCollision()
 	{
 		if (aZombie->mOnHighGround && CantHitHighGround())
 		{
+			return;
+		}
+
+		// 叶子保护伞僵尸: 挡投手类子弹(卷心菜/玉米/黄油/西瓜/冰瓜), 不挡射手子弹
+		if ((mProjectileType == ProjectileType::PROJECTILE_CABBAGE ||
+			mProjectileType == ProjectileType::PROJECTILE_KERNEL ||
+			mProjectileType == ProjectileType::PROJECTILE_BUTTER ||
+			mProjectileType == ProjectileType::PROJECTILE_MELON ||
+			mProjectileType == ProjectileType::PROJECTILE_WINTERMELON) &&
+			HasUmbrellaZombieProtection(mBoard, mRow, mPosX))
+		{
+			mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
+			Die();
 			return;
 		}
 
@@ -1411,11 +1479,49 @@ void Projectile::DoImpact(Zombie* theZombie)
 }
 
 //0x46E460
+void Projectile::UpdateZombieLobbedProjectile()
+{
+	if (mProjectileAge >= 40)
+	{
+		int aRadius = (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_MELON) ? 85 : 38;
+		int aDamage = (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_MELON) ? 80 : 40;
+		Plant* aPlant = nullptr;
+		while (mBoard->IteratePlants(aPlant))
+		{
+			if (aPlant->mDead || aPlant->mRow != mCobTargetRow)
+				continue;
+			float aPlantCenterX = aPlant->mX + 40.0f;
+			if (fabsf(aPlantCenterX - mCobTargetX) <= aRadius)
+			{
+				DamagePlantByZombieProjectile(aPlant, aDamage);
+				if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_KERNEL && Rand(4) == 0)
+					aPlant->mLaunchCounter = max(aPlant->mLaunchCounter, 300);
+				else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER)
+					aPlant->mLaunchCounter = max(aPlant->mLaunchCounter, 300);
+			}
+		}
+		mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
+		Die();
+		return;
+	}
+
+	mProjectileAge++;
+	mPosX += mVelX;
+	float aT = mProjectileAge / 40.0f;
+	mPosY = mVelY + (mShadowY - mVelY) * aT - 120.0f * sinf(3.1415926f * aT);
+}
+
 void Projectile::Update()
 {
 	mProjectileAge++;
 	if (mApp->mGameScene != GameScenes::SCENE_PLAYING && !mBoard->mCutScene->ShouldRunUpsellBoard())
 		return;
+
+	if (IsZombieLobbedProjectile(mProjectileType))
+	{
+		UpdateZombieLobbedProjectile();
+		return;
+	}
 
 	int aTime = 20;
 	if (mProjectileType == ProjectileType::PROJECTILE_PEA || 
@@ -1521,6 +1627,30 @@ void Projectile::Draw(Graphics* g)
 	{
 		aImage = IMAGE_REANIM_ZOMBIE_CATAPULT_BASKETBALL;
 		aScaleX = aScaleY = 1.1f;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA)
+	{
+		aImage = IMAGE_PROJECTILESNOWPEA;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR)
+	{
+		aImage = IMAGE_PROJECTILE_STAR;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_CABBAGE)
+	{
+		aImage = IMAGE_REANIM_CABBAGEPULT_CABBAGE;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_KERNEL)
+	{
+		aImage = IMAGE_REANIM_CORNPULT_KERNAL;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER)
+	{
+		aImage = IMAGE_REANIM_CORNPULT_BUTTER;
+	}
+	else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_MELON)
+	{
+		aImage = IMAGE_REANIM_MELONPULT_MELON;
 	}
 	else if (mProjectileType == ProjectileType::PROJECTILE_CABBAGE)
 	{
