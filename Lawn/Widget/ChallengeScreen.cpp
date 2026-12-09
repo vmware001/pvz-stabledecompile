@@ -108,6 +108,7 @@ ChallengeDefinition gChallengeDefs[NUM_CHALLENGE_MODES] = {
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED,              11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      0,  2,  _S("IZE Enhanced") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT,            11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      0,  4,  _S("IZE Pool Night") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT,            11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  0,  _S("IZE Roof Night") },
+	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES,         11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  1,  _S("IZE Plant Zombies") },
 #ifdef _MOBILE_MINIGAMES
 	{ GameMode::GAMEMODE_CHALLENGE_VASEBREAKER,				   10,  ChallengePage::CHALLENGE_PAGE_LIMBO_CHALLENGE,       3,  2,  _S("[VASE_BREAKER]") },
 	{ GameMode::GAMEMODE_CHALLENGE_BUTTERED_POPCORN,		   10,  ChallengePage::CHALLENGE_PAGE_LIMBO_CHALLENGE,       3,  3,  _S("[BUTTERED_POPCORN]") },
@@ -304,7 +305,7 @@ bool ChallengeScreen::IsIZombieLevel(GameMode theGameMode)
 	return (theGameMode >= GAMEMODE_PUZZLE_I_ZOMBIE_1 && theGameMode <= GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS) ||
 		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT;
+		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
 }
 
 //0x42E3C0
@@ -387,7 +388,7 @@ int ChallengeScreen::MoreTrophiesNeeded(int theChallengeIndex)
 		{
 			if (aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 				return 0;
 			int aLevelsCompleted = 0;
 			for (ChallengeDefinition& aIZDef : gChallengeDefs)
@@ -607,7 +608,8 @@ void ChallengeScreen::DrawButton(Graphics* g, int theChallengeIndex)
 				aIconIndex = 4;
 			}
 			else if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
-			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED)
+			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
+			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 			{
 				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
 				aIconIndex = 1;

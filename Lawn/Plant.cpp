@@ -103,7 +103,7 @@ int gIZombiePlantCosts[33] = {
 int* GetIZombiePlantCosts(GameMode theMode)
 {
     if (theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
-        theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+        theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
         return gIZombiePlantCosts;
 
     // 泳池黑夜: 气球僵尸卡(16)固定 200, 矿工僵尸卡(17)降到 100 (其它增强类模式价格不变)

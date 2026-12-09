@@ -1162,6 +1162,7 @@ void Board::PickBackground()
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS:
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED:
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED:
+	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES:
 #ifdef _MOBILE_MINIGAMES
 	case GameMode::GAMEMODE_CHALLENGE_VASEBREAKER:
 #endif
@@ -1889,6 +1890,19 @@ void Board::InitLevel()
 		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_ZOMBIE_DIGGER);
 		mSeedBank->mSeedPackets[6].SetPacketType(SeedType::SEED_ZOMBIE_LADDER);
 		mSeedBank->mSeedPackets[7].SetPacketType(SeedType::SEED_ZOMBIE_FOOTBALL);
+	}
+	else if (aGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+	{
+		TOD_ASSERT(mSeedBank->mNumPackets == 6);
+		// 6 张卡 => 6 种植物僵尸: 仙人掌卡=豌豆射手僵尸, 三叶草卡=坚果墙僵尸,
+		// 裂荚卡=火爆辣椒僵尸, 杨桃卡=机枪豌豆僵尸, 南瓜头卡=窝瓜僵尸, 磁力菇卡=高坚果僵尸.
+		// 按当前模式实际阳光价格升序: 50(仙人掌/南瓜头), 100(杨桃), 125(裂荚), 150(三叶草), 200(磁力菇)
+		mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_CACTUS);
+		mSeedBank->mSeedPackets[1].SetPacketType(SeedType::SEED_PUMPKINSHELL);
+		mSeedBank->mSeedPackets[2].SetPacketType(SeedType::SEED_STARFRUIT);
+		mSeedBank->mSeedPackets[3].SetPacketType(SeedType::SEED_SPLITPEA);
+		mSeedBank->mSeedPackets[4].SetPacketType(SeedType::SEED_BLOVER);
+		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_MAGNETSHROOM);
 	}
 	else if (mApp->IsEndlessIZombie(aGameMode))
 	{
@@ -10956,6 +10970,10 @@ int Board::GetNumSeedsInBank()
 	if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_9)
 	{
 		return 8;
+	}
+	if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+	{
+		return 6;   // 植物僵尸模式: 卡槽只有 6 张植物僵尸卡
 	}
 	if (mApp->IsEndlessIZombie(mApp->mGameMode))
 	{

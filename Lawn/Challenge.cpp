@@ -6035,6 +6035,58 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_SPLITPEA, 1, 4);
 		IZombiePlacePlants(SEED_MAGNETSHROOM, 1, 4);
 		break;
+	case GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES:
+	{
+		// 新植物僵尸模式(普通黑夜): 植物只允许用
+		//   豌豆射手/坚果墙/机枪射手/倭瓜/高坚果/向日葵/小喷菇/寒冰射手/大喷菇.
+		// 向日葵/小喷菇按原版(非满花)规则: 小喷菇按关卡公式随机, 向日葵 = 8 - 小喷菇.
+		int aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 4), ClampInt(3 + mSurvivalStage / 2, 2, 6));
+		if (mSurvivalStage == 0)
+			aPuffshroomCount = 0;
+		else if (mSurvivalStage == 1)
+			aPuffshroomCount = 1;
+		else if (mSurvivalStage >= 10)
+			aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 5), ClampInt(3 + mSurvivalStage / 2, 2, 7));
+		int aSunflowerCount = 8 - aPuffshroomCount;
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
+		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
+
+		// 坚果墙 + 高坚果 合计 <= 3 (这里固定合共 3 棵; 两种都至少 1 棵)
+		int aWallTotal = 3;
+		int aTallnutCount = RandRangeInt(1, 2);
+		int aWallnutCount = aWallTotal - aTallnutCount;
+		IZombiePlacePlants(SEED_WALLNUT, aWallnutCount, -1);
+		IZombiePlacePlants(SEED_TALLNUT, aTallnutCount, -1);
+
+		// 倭瓜 2~3 棵
+		int aSquashCount = RandRangeInt(2, 3);
+		IZombiePlacePlants(SEED_SQUASH, aSquashCount, -1);
+
+		// 剩余主体 = 25 - 8 - 3 - 倭瓜; 输出植物每种至少 1 棵, 其余按权重随机:
+		// 豌豆 40% / 机枪 25% / 寒冰 20% / 大喷菇 15%
+		int aAttackers = 25 - (aSunflowerCount + aPuffshroomCount) - aWallTotal - aSquashCount;
+		int aPeaCount = 1;
+		int aGatlingCount = 1;
+		int aSnowCount = 1;
+		int aFumeCount = 1;
+		for (int aIndex = 0; aIndex < aAttackers - 4; aIndex++)
+		{
+			int aPick = Rand(100);
+			if (aPick < 40)
+				aPeaCount++;
+			else if (aPick < 65)
+				aGatlingCount++;
+			else if (aPick < 85)
+				aSnowCount++;
+			else
+				aFumeCount++;
+		}
+		IZombiePlacePlantsEvenly(SEED_PEASHOOTER, aPeaCount, -1);
+		IZombiePlacePlantsEvenly(SEED_GATLINGPEA, aGatlingCount, -1);
+		IZombiePlacePlantsEvenly(SEED_SNOWPEA, aSnowCount, -1);
+		IZombiePlacePlantsEvenly(SEED_FUMESHROOM, aFumeCount, -1);
+		break;
+	}
 	case GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED:
