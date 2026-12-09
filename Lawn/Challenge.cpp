@@ -5025,7 +5025,7 @@ void Challenge::IZombiePlacePlantInSquare(SeedType theSeedType, int theGridX, in
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
 			theGridX >= 0 && theGridX < MAX_GRID_SIZE_X && theGridY >= 0 && theGridY < MAX_GRID_SIZE_Y &&
 			mBoard->mGridSquareType[theGridX][theGridY] == GridSquareType::GRIDSQUARE_POOL &&
-			theSeedType != SEED_CATTAIL &&
+			theSeedType != SEED_CATTAIL && theSeedType != SEED_TANGLEKELP &&   // 缠绕水草不放睡莲
 			mBoard->GetTopPlantAt(theGridX, theGridY, PlantPriority::TOPPLANT_ONLY_UNDER_PLANT) == nullptr)
 		{
 			IZombieSetupPlant(mBoard->NewPlant(theGridX, theGridY, SEED_LILYPAD));
@@ -5116,6 +5116,84 @@ void Challenge::IZombiePlacePlants(SeedType theSeedType, int theCount, int theGr
 	}
 }
 
+
+// 按行均匀放置同类植物: 每次优先选"当前该植物数量最少且有空格"的行, 行内随机选列.
+// 2026-12-08 用户要求: 让向日葵尽可能在每一路均匀分布.
+void Challenge::IZombiePlacePlantsEvenly(SeedType theSeedType, int theCount, int theGridY)
+{
+	int aColumns = 6;
+	GameMode aGameMode = mApp->mGameMode;
+	if (aGameMode >= GAMEMODE_PUZZLE_I_ZOMBIE_1 && aGameMode <= GAMEMODE_PUZZLE_I_ZOMBIE_5)
+		aColumns = 4;
+	else if (aGameMode != GAMEMODE_PUZZLE_I_ZOMBIE_9)
+		aColumns = 5;
+	if (aGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+		aColumns = 6;
+
+	int aMinGridY, aMaxGridY;
+	if (theGridY == -1)
+	{
+		aMinGridY = 0;
+		aMaxGridY = aGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ? 5 : 4;
+	}
+	else
+	{
+		aMinGridY = theGridY;
+		aMaxGridY = theGridY;
+	}
+
+	std::vector<int> aFreeCols[MAX_GRID_SIZE_Y];
+	int aRowCount[MAX_GRID_SIZE_Y] = { 0 };
+
+	// 已经存在的同类植物也计入行数量(例如关卡固定摆好的向日葵)
+	Plant* aExisting = nullptr;
+	while (mBoard->IteratePlants(aExisting))
+	{
+		if (aExisting->mSeedType == theSeedType && aExisting->mRow >= aMinGridY && aExisting->mRow <= aMaxGridY)
+			aRowCount[aExisting->mRow]++;
+	}
+
+	for (int aRow = aMinGridY; aRow <= aMaxGridY; aRow++)
+	{
+		for (int aCol = 0; aCol < aColumns; aCol++)
+		{
+			GridSquareType aSq = mBoard->mGridSquareType[aCol][aRow];
+			bool aFree = aSq != GridSquareType::GRIDSQUARE_NONE && aSq != GridSquareType::GRIDSQUARE_DIRT &&
+				!mBoard->IsIceAt(aCol, aRow) &&
+				mBoard->GetTopPlantAt(aCol, aRow, PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION) == nullptr;
+			if (aFree)
+				aFreeCols[aRow].push_back(aCol);
+		}
+	}
+
+	for (int i = 0; i < theCount; i++)
+	{
+		int aBestCount = 0x7FFFFFFF;
+		int aBestRows[MAX_GRID_SIZE_Y];
+		int aBestRowCount = 0;
+		for (int aRow = aMinGridY; aRow <= aMaxGridY; aRow++)
+		{
+			if (aFreeCols[aRow].empty())
+				continue;
+			if (aRowCount[aRow] < aBestCount)
+			{
+				aBestCount = aRowCount[aRow];
+				aBestRowCount = 0;
+			}
+			if (aRowCount[aRow] == aBestCount)
+				aBestRows[aBestRowCount++] = aRow;
+		}
+		if (aBestRowCount == 0)
+			break;
+		int aRow = aBestRows[Rand(aBestRowCount)];
+		int aColIndex = Rand((int)aFreeCols[aRow].size());
+		int aCol = aFreeCols[aRow][aColIndex];
+		aFreeCols[aRow].erase(aFreeCols[aRow].begin() + aColIndex);
+		IZombiePlacePlantInSquare(theSeedType, aCol, aRow);
+		aRowCount[aRow]++;
+	}
+}
+
 // 统计棋盘上的主体植物数量(南瓜头是额外保护层, 睡莲是泳池格地面层, 都不计入主体)
 static int IZombieCountMainPlants(Board* theBoard)
 {
@@ -5202,6 +5280,8 @@ static bool IZombieCantHavePumpkin(SeedType theSeedType)
     case SEED_DOOMSHROOM:
     case SEED_ICESHROOM:
     case SEED_POTATOMINE:
+    case SEED_CHOMPER:
+        // 2026-12-08: 大嘴花不套南瓜头
     case SEED_TANGLEKELP:
     case SEED_SPIKEWEED:
     case SEED_SPIKEROCK:
@@ -5367,7 +5447,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 				// 双发射手: 先按原规则 30% 变成机枪(再统一转冰西瓜), 其余 4/12 玉米 / 1/12 西瓜 / 7/12 卷心菜
 				// 寒冰射手: 4/12 大喷菇 / 1/12 西瓜 / 7/12 卷心菜
 				// 机枪射手(含由双发变来的): 冰西瓜
-				if (aOldType == SEED_REPEATER && Rand(100) < 30)
+				if (aOldType == SEED_REPEATER && Rand(100) < (mSurvivalStage >= 29 ? 50 : 30))   // 第30关起: 30% -> 50%
 					aNewType = SEED_GATLINGPEA;
 
 				if (aNewType == SEED_GATLINGPEA)
@@ -5387,10 +5467,10 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 					aNewType = aRoll < 4 ? SEED_FUMESHROOM : (aRoll == 4 ? SEED_MELONPULT : SEED_CABBAGEPULT);
 				}
 			}
-			else if (aOldType == SEED_REPEATER && Rand(100) < 30)
+			else if (aOldType == SEED_REPEATER && Rand(100) < (mSurvivalStage >= 29 ? 50 : 30))   // 第30关起: 30% -> 50%
 				aNewType = SEED_GATLINGPEA;
 			// 泳池黑夜: 猫尾草只能出现在水路(泳池行)
-			else if (aOldType == SEED_SPLITPEA && aCattailCount < 1 && Rand(100) < 50 &&
+			else if (aOldType == SEED_SPLITPEA && aCattailCount < (mSurvivalStage >= 19 ? 2 : 1) && Rand(100) < 50 &&   // 第20关起最多 2 个
 				(mApp->mGameMode != GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT || mBoard->mPlantRow[aPlant->mRow] == PlantRowType::PLANTROW_POOL))
 			{
 				aNewType = SEED_CATTAIL;
@@ -5406,10 +5486,23 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 		// 泳池黑夜: 水路的大嘴花 2/3 概率替换成攻击性植物(普通阵和特殊阵都生效)
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
 			mBoard->mPlantRow[aPlant->mRow] == PlantRowType::PLANTROW_POOL &&
-			aOldType == SEED_CHOMPER && aNewType == aOldType && Rand(3) < 2)
+		// 2026-12-08: 泳池黑夜水路大嘴花替换概率 2/3 -> 1/2
+			aOldType == SEED_CHOMPER && aNewType == aOldType && Rand(2) == 0)
 		{
 			aNewType = IZombiePickAttackingPlantForChomper();
 		}
+
+		// 2026-12-08: 泳池黑夜水路(泳池行)的倭瓜 50% 换成缠绕水草
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
+			mBoard->mPlantRow[aPlant->mRow] == PlantRowType::PLANTROW_POOL &&
+			aOldType == SEED_SQUASH && aNewType == aOldType && Rand(100) < 50)
+		{
+			aNewType = SEED_TANGLEKELP;
+		}
+
+		// 2026-12-08: 第20关起, 所有阵型 豌豆射手/仙人掌 1/3 替换为三线射手
+		if (mSurvivalStage >= 19 && (aOldType == SEED_PEASHOOTER || aOldType == SEED_CACTUS) && Rand(3) == 0)
+			aNewType = SEED_THREEPEATER;
 
 		// 黑夜屋顶: 左侧四列(0~3)不许有射手(裂荚射手除外), 统一换成投手/蘑菇;
 		// 右侧两列(4~5)保持原样. (先替换, 之后的火炬判定按新类型计算)
@@ -5434,9 +5527,7 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && mSurvivalStage >= 10)
 		{
-			if (aOldType == SEED_UMBRELLA && Rand(100) < 50)
-				aNewType = SEED_HYPNOSHROOM;
-			else if (aOldType == SEED_KERNELPULT && Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 50))
+			if (aOldType == SEED_KERNELPULT && Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 50))
 				aNewType = SEED_MELONPULT;   // 屋顶夜西瓜概率: 25% -> 10%, 其它模式不变
 			else if (aOldType == SEED_WALLNUT && Rand(100) < 50)
 				aNewType = SEED_TALLNUT;
@@ -5448,9 +5539,13 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			if (aNewType == SEED_MELONPULT &&
 				Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 20))
 				aNewType = SEED_WINTERMELON;   // 屋顶夜后期西瓜升级冰瓜概率也减半
-			else if (aOldType == SEED_SPIKEWEED && Rand(100) < 25)
+			else if (aOldType == SEED_SPIKEWEED && Rand(100) < (mSurvivalStage >= 29 ? 50 : 25))   // 第30关起 25% -> 50%
 				aNewType = SEED_SPIKEROCK;
 		}
+
+		// 2026-12-08: 保护伞换魅惑菇 50% 改为所有关卡生效
+		if (aOldType == SEED_UMBRELLA && Rand(100) < 50)
+			aNewType = SEED_HYPNOSHROOM;
 
 		if (aOldType == SEED_MAGNETSHROOM && Rand(100) < 50)
 			aNewType = SEED_HYPNOSHROOM;
@@ -5474,6 +5569,18 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 		aPlants[i]->RemoveEffects();
 		aPlants[i]->PlantInitialize(aCol, aRow, aNewTypes[i], SEED_NONE);
 		IZombieSetupPlant(aPlants[i]);
+		// 2026-12-08: 缠绕水草不铺睡莲 — 若替换后脚下有睡莲, 一并移除
+		if (aNewTypes[i] == SEED_TANGLEKELP &&
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
+			mBoard->mPlantRow[aRow] == PlantRowType::PLANTROW_POOL)
+		{
+			Plant* aLilypad = mBoard->GetTopPlantAt(aCol, aRow, PlantPriority::TOPPLANT_ONLY_UNDER_PLANT);
+			if (aLilypad != nullptr && aLilypad->mSeedType == SEED_LILYPAD)
+			{
+				aLilypad->RemoveEffects();
+				aLilypad->Die();
+			}
+		}
 	}
 
 	int aTorchRows[MAX_GRID_SIZE_Y] = {};
@@ -5563,15 +5670,18 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 		}
 	}
 
-	if (!theSpecialFormation && mSurvivalStage >= 10)
+	int aPumpkinMax = mSurvivalStage >= 19 ? 3 : 2;
+	int aPumpkinChance = mSurvivalStage >= 19 ? 7 : 5;
+	// 2026-12-08: 第20关起所有阵型都可出南瓜头(7%, 最多3个); 之前仍是非特殊阵型 5% / 最多2个
+	if ((mSurvivalStage >= 19) || (!theSpecialFormation && mSurvivalStage >= 10))
 	{
 		int aPumpkinCount = 0;
-		for (int i = 0; i < aPlantCount && aPumpkinCount < 2; i++)
+		for (int i = 0; i < aPlantCount && aPumpkinCount < aPumpkinMax; i++)
 		{
 			Plant* aBasePlant = mBoard->GetTopPlantAt(aCols[i], aRows[i], PlantPriority::TOPPLANT_ONLY_NORMAL_POSITION);
 			// 一次性植物(土豆雷/猫尾草等)和地刺/地刺王不能套南瓜头
 			if (aBasePlant != nullptr && IZombieIsOutputPlant(aBasePlant->mSeedType) &&
-				!IZombieCantHavePumpkin(aBasePlant->mSeedType) && Rand(100) < 5)
+				!IZombieCantHavePumpkin(aBasePlant->mSeedType) && Rand(100) < aPumpkinChance)
 			{
 				IZombieSetupPlant(mBoard->NewPlant(aCols[i], aRows[i], SEED_PUMPKINSHELL));
 				aPumpkinCount++;
@@ -5725,7 +5835,7 @@ static int sIZThemeLastSeen[8] = { -999, -999, -999, -999, -999, -999, -999, -99
 static int sIZThemeRecent[2] = { -1, -1 };
 static int sIZThemeRound = 0;
 
-static int IZombiePickThemeId(bool theSpecialGroup, bool theExcludeTilt)
+static int IZombiePickThemeId(bool theSpecialGroup, bool theExcludeTilt, bool theExcludeRecovery = false)
 {
     int aCandidates[8];
     int aWeights[8];
@@ -5738,6 +5848,10 @@ static int IZombiePickThemeId(bool theSpecialGroup, bool theExcludeTilt)
 
         // 黑夜屋顶不参与"倾斜"阵型/主题(2)
         if (theExcludeTilt && aTheme == 2)
+            continue;
+
+        // 2026-12-08 用户要求: 回复主题(4)概率减半, 调用方用独立 10% 概率决定是否出回复, 其余情况从该池里排除 4
+        if (theExcludeRecovery && aTheme == 4)
             continue;
 
         // 连续两把都是这个主题时, 下一把不再选它(综合/控制除外)
@@ -5760,9 +5874,14 @@ static int IZombiePickThemeId(bool theSpecialGroup, bool theExcludeTilt)
                 int aFallback = RandRangeInt(0, 3);
                 if (aFallback >= 2)
                     aFallback++;
+                if (theExcludeRecovery && aFallback == 4)
+                    aFallback = 0;
                 return aFallback;
             }
-            return RandRangeInt(0, 4);
+            int aFallback = RandRangeInt(0, 4);
+            if (theExcludeRecovery && aFallback == 4)
+                aFallback = RandRangeInt(0, 3);
+            return aFallback;
         }
         return RandRangeInt(5, 7);
     }
@@ -5811,7 +5930,7 @@ void Challenge::IZombieInitLevel()
 	case GAMEMODE_PUZZLE_I_ZOMBIE_1:
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 3, 2);
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 3, 3);
-		IZombiePlacePlants(SEED_SUNFLOWER, 7, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 7, -1);
 		IZombiePlacePlants(SEED_SQUASH, 3, -1);
 		IZombiePlacePlants(SEED_PEASHOOTER, 6, -1);
 		IZombiePlacePlants(SEED_SNOWPEA, 2, -1);
@@ -5824,7 +5943,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_PEASHOOTER, 1, 0);
 		IZombiePlacePlants(SEED_SNOWPEA, 2, 3);
 		IZombiePlacePlants(SEED_SUNFLOWER, 1, 3);
-		IZombiePlacePlants(SEED_SUNFLOWER, 4, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 4, -1);
 		IZombiePlacePlants(SEED_SPIKEWEED, 2, -1);
 		IZombiePlacePlants(SEED_SNOWPEA, 2, -1);
 		IZombiePlacePlants(SEED_PEASHOOTER, 4, -1);
@@ -5836,7 +5955,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 2, 4);
 		IZombiePlacePlantInSquare(SEED_TORCHWOOD, 3, 3);
 		IZombiePlacePlants(SEED_TORCHWOOD, 2, -1);
-		IZombiePlacePlants(SEED_SUNFLOWER, 5, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 5, -1);
 		IZombiePlacePlants(SEED_PEASHOOTER, 7, -1);
 		IZombiePlacePlants(SEED_SPLITPEA, 1, -1);
 		break;
@@ -5855,7 +5974,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_SNOWPEA, 1, 3);
 		IZombiePlacePlants(SEED_PEASHOOTER, 1, 4);
 		IZombiePlacePlants(SEED_PEASHOOTER, 2, -1);
-		IZombiePlacePlants(SEED_SUNFLOWER, 4, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 4, -1);
 		break;
 	case GAMEMODE_PUZZLE_I_ZOMBIE_5:
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 3, 2);
@@ -5863,7 +5982,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_CACTUS, 1, 1);
 		IZombiePlacePlants(SEED_CACTUS, 1, 4);
 		IZombiePlacePlants(SEED_MAGNETSHROOM, 1, -1);
-		IZombiePlacePlants(SEED_SUNFLOWER, 5, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 5, -1);
 		IZombiePlacePlants(SEED_PEASHOOTER, 8, -1);
 		IZombiePlacePlants(SEED_SNOWPEA, 2, -1);
 		break;
@@ -5873,7 +5992,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_SUNFLOWER, 3, 1);
 		IZombiePlacePlants(SEED_SUNFLOWER, 3, 3);
 		IZombiePlacePlants(SEED_TORCHWOOD, 2, -1);
-		IZombiePlacePlants(SEED_SUNFLOWER, 2, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 2, -1);
 		IZombiePlacePlants(SEED_SPIKEWEED, 3, -1);
 		IZombiePlacePlants(SEED_SNOWPEA, 1, -1);
 		IZombiePlacePlants(SEED_PEASHOOTER, 5, -1);
@@ -5883,7 +6002,7 @@ void Challenge::IZombieInitLevel()
 	case GAMEMODE_PUZZLE_I_ZOMBIE_7:
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 4, 2);
 		IZombiePlacePlantInSquare(SEED_SUNFLOWER, 4, 4);
-		IZombiePlacePlants(SEED_SUNFLOWER, 6, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 6, -1);
 		IZombiePlacePlants(SEED_POTATOMINE, 9, -1);
 		IZombiePlacePlants(SEED_CHOMPER, 8, -1);
 		break;
@@ -5893,7 +6012,7 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_PEASHOOTER, 8, -1);
 		IZombiePlacePlants(SEED_SQUASH, 2, -1);
 		IZombiePlacePlants(SEED_POTATOMINE, 2, -1);
-		IZombiePlacePlants(SEED_SUNFLOWER, 8, -1);
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 8, -1);
 		break;
 	case GAMEMODE_PUZZLE_I_ZOMBIE_9:
 		IZombiePlacePlantInSquare(SEED_TALLNUT, 5, 1);
@@ -5957,7 +6076,19 @@ void Challenge::IZombieInitLevel()
 			aSunflowerCount = 4 + (Rand(100) < 50 ? 1 : 0);
 			aPuffshroomCount = 8 - aSunflowerCount;
 		}
-		IZombiePlacePlants(SEED_SUNFLOWER, aSunflowerCount, -1);
+		// 2026-12-08 用户要求(所有关卡): 第11关起 2/3 4朵、1/3 3朵向日葵; 第20关起固定 3 朵
+		// 小喷菇数量相应 = 8 - 向日葵, 保持原版「向日葵 + 小喷菇 = 8」总量不变; 回复主题仍额外 +5 朵
+		if (mSurvivalStage >= 19)
+		{
+			aSunflowerCount = 3;
+			aPuffshroomCount = 8 - aSunflowerCount;
+		}
+		else if (mSurvivalStage >= 10)
+		{
+			aSunflowerCount = Rand(3) < 2 ? 4 : 3;
+			aPuffshroomCount = 8 - aSunflowerCount;
+		}
+		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
 		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
 
 		// 增强 / 困难 / 泳池黑夜 / 黑夜屋顶: 特殊阵型概率 40%, 且主题按"越久没出现越容易"加权、禁止连续三把同一主题;
@@ -5985,8 +6116,16 @@ void Challenge::IZombieInitLevel()
 		int aThemeId = -1;
 		if (aSpecialFormation)
 		{
-			aFormationType = aForcedFormation >= 0 ? aForcedFormation :
-				(aUseThemeWeights ? IZombiePickThemeId(true, mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) : RandRangeInt(0, 4));
+			// 2026-12-08 用户要求: 回复阵(4)概率降低到原来的一半.
+			// 原来特殊阵型里 回复约占 1/5(加权后实测 ~20%), 现在独立 10% 出回复, 其余 90% 在 0/1/2/3 里选.
+			if (aForcedFormation >= 0)
+				aFormationType = aForcedFormation;
+			else if (Rand(100) < 10)
+				aFormationType = 4;
+			else if (aUseThemeWeights)
+				aFormationType = IZombiePickThemeId(true, mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT, true);
+			else
+				aFormationType = RandRangeInt(0, 3);
 			aThemeId = aFormationType;
 			// 黑夜屋顶: 不参与"倾斜"阵型(修改器强制指定时改成爆炸阵)
 			if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT && aFormationType == 2)
@@ -6015,7 +6154,7 @@ void Challenge::IZombieInitLevel()
 				break;
 			default:  // 回复阵
 				IZombiePlacePlants(SEED_SCAREDYSHROOM, 12, -1);
-				IZombiePlacePlants(SEED_SUNFLOWER, 5, -1);
+				IZombiePlacePlantsEvenly(SEED_SUNFLOWER, 5, -1);
 			}
 		}
 		else
@@ -6112,7 +6251,7 @@ void Challenge::IZombieInitLevel()
 
 		// 泳池黑夜: 50% 概率把一个陆地格子上已有的主体植物原地换成大蒜
 		// (每关最多 1 个; 主体数量不变; 不套南瓜头; 放在所有布阵/替换规则之后, 不会再被改掉)
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && Rand(100) < 50)
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT && Rand(100) < 33)   // 2026-12-08: 大蒜概率 50% -> 1/3
 		{
 			bool aPumpkinAt[MAX_GRID_SIZE_X][MAX_GRID_SIZE_Y] = {};
 			Plant* aPumpkinScan = nullptr;
@@ -6133,7 +6272,8 @@ void Challenge::IZombieInitLevel()
 				if (mBoard->mPlantRow[aGarlicPlant->mRow] == PlantRowType::PLANTROW_POOL)
 					continue;
 				if (aGarlicPlant->mSeedType == SEED_GARLIC || aGarlicPlant->mSeedType == SEED_PUMPKINSHELL ||
-					aGarlicPlant->mSeedType == SEED_LILYPAD || aGarlicPlant->mSeedType == SEED_FLOWERPOT)
+					aGarlicPlant->mSeedType == SEED_LILYPAD || aGarlicPlant->mSeedType == SEED_FLOWERPOT ||
+					aGarlicPlant->mSeedType == SEED_SUNFLOWER)   // 2026-12-08: 大蒜不替换向日葵(保证向日葵数量规则)
 					continue;
 				// 已经套着南瓜头的格子不选, 保证大蒜身上没有南瓜头
 				if (aPumpkinAt[aGarlicPlant->mPlantCol][aGarlicPlant->mRow])

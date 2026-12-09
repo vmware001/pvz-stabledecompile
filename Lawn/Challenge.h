@@ -185,6 +185,7 @@ public:
     void                    IZombieMouseDownWithZombie(int theX, int theY, int theClickCount);
     void                    IZombieStart();
     void                    IZombiePlacePlants(SeedType theSeedType, int theCount, int theGridY = -1);
+    void                    IZombiePlacePlantsEvenly(SeedType theSeedType, int theCount, int theGridY = -1);
     void                    IZombieStrengthenPlants(bool theSpecialFormation, int theFormationType);
     void                    IZombieUpdate();
     void                    IZombieDrawPlant(Graphics* g, Plant* thePlant);

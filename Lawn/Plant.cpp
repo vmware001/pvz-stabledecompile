@@ -97,7 +97,7 @@ PlantDefinition gPlantDefs[SeedType::NUM_SEED_TYPES] = {  //0x69F2B0
 int gIZombiePlantCosts[33] = {
     50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
     75, 175, 125, 75, 125, 200, 125, 175, 100, 100, 150,
-    150, 250, 50, 1500, 50, 150, 125, 100, 75, 175, 300
+    150, 250, 50, 1500, 50, 150, 125, 100, 75, 200, 300
 };
 
 int* GetIZombiePlantCosts(GameMode theMode)
@@ -110,7 +110,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
     static int aPoolNightCosts[33] = {
         50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
         75, 175, 125, 75, 125, 200, 100, 175, 100, 100, 150,
-        150, 250, 50, 1500, 50, 150, 125, 100, 50, 175, 300
+        150, 250, 50, 1500, 50, 150, 125, 100, 50, 200, 300
     };
     static_assert(ZOMBIE_BALLOON == 16 && ZOMBIE_DIGGER == 17);
     if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
@@ -119,7 +119,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
     static int aEnhancedCosts[33] = {
         50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
         75, 175, 125, 75, 125, 200, 125, 175, 100, 100, 150,
-        150, 250, 50, 1500, 50, 150, 125, 100, 50, 175, 300
+        150, 250, 50, 1500, 50, 150, 125, 100, 50, 200, 300
     };
     static_assert(ZOMBIE_SQUASH_HEAD == 30 && SEED_SQUASH == 17);
     return aEnhancedCosts;
@@ -1763,7 +1763,7 @@ void Plant::UpdateScaredyShroom()
     {
         Rect aZombieRect = aZombie->GetZombieRect();
         int aDiffY = (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS) ? 0 : (aZombie->mRow - mRow);
-        if (!aZombie->mMindControlled && !aZombie->IsDeadOrDying() && aDiffY <= 1 && aDiffY >= -1 && GetOvalRectOverlap(mX + 40, mY + 40.0f, 80, 120, aZombieRect))
+        if (!aZombie->mMindControlled && !aZombie->IsDeadOrDying() && aDiffY <= 1 && aDiffY >= -1 && GetOvalRectOverlap(mX + 40, mY + 40.0f, 100, 120, aZombieRect))
         {
             aHasZombieNearby = true;
             break;
@@ -6509,7 +6509,9 @@ Zombie* Plant::FindTargetZombie(int theRow, PlantWeapon thePlantWeapon)
             }
 
             if ((mSeedType == SeedType::SEED_EXPLODE_O_NUT && aZombie->mZombiePhase == ZombiePhase::PHASE_POLEVAULTER_IN_VAULT) ||
-                (mSeedType == SeedType::SEED_TANGLEKELP && !aZombie->mInPool))
+                (mSeedType == SeedType::SEED_TANGLEKELP && !aZombie->mInPool &&
+                    aZombie->mZombieType != ZombieType::ZOMBIE_GARGANTUAR &&
+                    aZombie->mZombieType != ZombieType::ZOMBIE_REDEYE_GARGANTUAR))   // 2026-12-08: 缠绕水草可秒杀巨人
             {
                 continue;
             }
@@ -6525,7 +6527,17 @@ Zombie* Plant::FindTargetZombie(int theRow, PlantWeapon thePlantWeapon)
             if ((aZombie->mZombiePhase == ZombiePhase::PHASE_POLEVAULTER_POST_VAULT || aZombie->mZombieType == ZombieType::ZOMBIE_POGO) && aZombie->mZombiePhase == ZombiePhase::PHASE_ZOMBIE_NORMAL &&
                 (mSeedType == SeedType::SEED_SPIKEWEED || mSeedType == SeedType::SEED_SPIKEROCK))
                 aZombieRect.mWidth += 50;
-            if (!needPortalCheck && GetRectOverlap(aAttackRect, aZombieRect) < -aExtraRange)
+            int aOverlap = GetRectOverlap(aAttackRect, aZombieRect);
+            if (!needPortalCheck && aOverlap < -aExtraRange)
+            {
+                continue;
+            }
+            // 2026-12-08: 巨人判定框很大, 要求真正进入缠绕水草范围(重叠>=60px)才抓,
+            // 避免视觉上巨人还没碰到水草就被拉下水
+            if (mSeedType == SeedType::SEED_TANGLEKELP &&
+                (aZombie->mZombieType == ZombieType::ZOMBIE_GARGANTUAR ||
+                    aZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR) &&
+                aOverlap < 60)
             {
                 continue;
             }
@@ -6718,7 +6730,7 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
     case SeedType::SEED_ZOMBIE_DIGGER:              return 125;
     case SeedType::SEED_ZOMBIE_BUNGEE:              return 100;
     case SeedType::SEED_ZOMBIE_FOOTBALL:            return 175;
-    case SeedType::SEED_ZOMBIE_BALLOON:             return 175;
+    case SeedType::SEED_ZOMBIE_BALLOON:             return 200;   // 2026-12-08 用户要求: 气球僵尸卡 200 阳光
     case SeedType::SEED_ZOMBIE_SCREEN_DOOR:         return 125;
     case SeedType::SEED_ZOMBONI:                    return 175;
     case SeedType::SEED_ZOMBIE_POGO:                return 200;

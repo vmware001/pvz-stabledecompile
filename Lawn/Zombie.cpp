@@ -660,6 +660,12 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         aPropellerReanim->AttachToAnotherReanimation(aBodyReanim, "hat");
 
         mFlyingHealth = 20;
+        if (mApp->IsIZombieLevel())
+        {
+            // 2026-12-08 用户要求: IZE 气球僵尸本体 3 个豌豆(60 血)即可打死
+            mBodyHealth = 60;
+            mFlyingHealth = 20;
+        }
         mZombieRect = Rect(36, 30, 42, 115);
         mZombieAttackRect = Rect(20, 30, 50, 115);
         mVariant = false;
@@ -8521,6 +8527,48 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
 
     g->PopState();
 }
+
+// ============================================================================
+// 2026-12-08: 修改器作弊提示 — 游戏左下角小红点
+//  - 除"自动收集/显示血量"外的作弊生效时常驻显示;
+//  - 一次性作弊(指定下一关阵型、直接过关、命令队列里的操作)显示 1 秒.
+// ============================================================================
+unsigned int gPvzToolkitCheatDotUntilTick = 0;
+unsigned int gPvzToolkitCheatDotOffUntilTick = 0;
+unsigned int gPvzToolkitCheatDotRequestSeq = 0;
+
+bool ToolkitShouldDrawCheatDot()
+{
+    unsigned int aNow = GetTickCount();
+    // 指定下一关阵型: 只在"新设置"的瞬间算一次一次性作弊
+    static int sLastNextFormation = -1;
+    if (gIZombieNextFormation >= 0 && gIZombieNextFormation != sLastNextFormation)
+        gPvzToolkitCheatDotRequestSeq++;
+    sLastNextFormation = gIZombieNextFormation;
+
+    // 修改器启动默认打开的项不算作弊触发: 自动收集 / 显示血量 / 允许后台运行 / 显示隐藏页面
+    const unsigned int aExemptFlags = TK_CHEAT_AUTO_COLLECT | TK_CHEAT_SHOW_HEALTH |
+        TK_CHEAT_BACKGROUND | TK_CHEAT_UNLOCK_LIMBO;
+    bool aContinuous = (gPvzToolkitBridge.flags & ~aExemptFlags) != 0;
+
+    // 一次性作弊(指定下一关/过关/改阳光等桥接命令):
+    //  - 当前没有常驻作弊 -> 红点亮 1 秒;
+    //  - 当前已有常驻作弊 -> 红点熄灭 1 秒后再重新亮起.
+    static unsigned int sLastRequestSeq = 0;
+    if (gPvzToolkitCheatDotRequestSeq != sLastRequestSeq)
+    {
+        sLastRequestSeq = gPvzToolkitCheatDotRequestSeq;
+        if (aContinuous)
+            gPvzToolkitCheatDotOffUntilTick = aNow + 1000;
+        else
+            gPvzToolkitCheatDotUntilTick = aNow + 1000;
+    }
+
+    if (aContinuous)
+        return aNow >= gPvzToolkitCheatDotOffUntilTick;
+    return aNow < gPvzToolkitCheatDotUntilTick;
+}
+
 // ============================================================================
 // 泳池黑夜: 给没有 Zombie_duckytube 轨道的僵尸补画鸭子救生圈
 // (IZ_POOL_NIGHT_DUCKYTUBE_BEGIN / 回滚时整段删除即可恢复原状)

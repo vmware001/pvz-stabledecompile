@@ -1893,27 +1893,47 @@ void Board::InitLevel()
 	else if (mApp->IsEndlessIZombie(aGameMode))
 	{
 		TOD_ASSERT(mSeedBank->mNumPackets == 16);
+		// 16 格卡槽: 先按模式列出卡片, 再按"当前模式实际阳光价格"升序排列(同价保持原顺序).
+		// 2026-12-08 用户要求: 气球僵尸卡 200, 高坚果僵尸卡 200, 卡槽继续按阳光升序.
+		SeedType aIZPackets[16];
+		int aIZPacketCount = 0;
 		if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
-
-			mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_ZOMBIE_NORMAL);   // 泳池黑夜默认卡: 普通僵尸
+			aIZPackets[aIZPacketCount++] = SeedType::SEED_ZOMBIE_NORMAL;   // 泳池黑夜默认卡: 普通僵尸
 		else
-			mSeedBank->mSeedPackets[0].SetPacketType(SeedType::SEED_ZOMBIE_IMP);      // 其它 IZE(含黑夜屋顶): 小鬼僵尸
-		// 卡槽按价格从低到高排列(16 格). 新增: SEED_STARFRUIT(29) => 机枪豌豆僵尸, 价格 100.
-		mSeedBank->mSeedPackets[1].SetPacketType(SeedType::SEED_PUMPKINSHELL);
-		mSeedBank->mSeedPackets[2].SetPacketType(SeedType::SEED_ZOMBIE_TRAFFIC_CONE);
-		mSeedBank->mSeedPackets[3].SetPacketType(SeedType::SEED_ZOMBIE_POLEVAULTER);
-		mSeedBank->mSeedPackets[4].SetPacketType(SeedType::SEED_STARFRUIT);
-		mSeedBank->mSeedPackets[5].SetPacketType(SeedType::SEED_ZOMBIE_BUNGEE);
-		mSeedBank->mSeedPackets[6].SetPacketType(SeedType::SEED_ZOMBIE_PAIL);
-		mSeedBank->mSeedPackets[7].SetPacketType(SeedType::SEED_ZOMBIE_DIGGER);
-		mSeedBank->mSeedPackets[8].SetPacketType(SeedType::SEED_ZOMBIE_SCREEN_DOOR);
-		mSeedBank->mSeedPackets[9].SetPacketType(SeedType::SEED_ZOMBIE_LADDER);
-		mSeedBank->mSeedPackets[10].SetPacketType(SeedType::SEED_MAGNETSHROOM);   // 磁力菇(对应高坚果僵尸)
-		mSeedBank->mSeedPackets[11].SetPacketType(SeedType::SEED_ZOMBIE_FOOTBALL);
-		mSeedBank->mSeedPackets[12].SetPacketType(SeedType::SEED_ZOMBONI);
-		mSeedBank->mSeedPackets[13].SetPacketType(SeedType::SEED_ZOMBIE_BALLOON);
-		mSeedBank->mSeedPackets[14].SetPacketType(SeedType::SEED_ZOMBIE_GARGANTUAR);
-		mSeedBank->mSeedPackets[15].SetPacketType(SeedType::SEED_ZOMBIE_DANCER);
+			aIZPackets[aIZPacketCount++] = SeedType::SEED_ZOMBIE_IMP;      // 其它 IZE(含黑夜屋顶): 小鬼僵尸
+		const SeedType aIZOtherPackets[] = {
+			SeedType::SEED_PUMPKINSHELL,        // 南瓜头卡 => 窝瓜僵尸
+			SeedType::SEED_ZOMBIE_TRAFFIC_CONE,
+			SeedType::SEED_ZOMBIE_POLEVAULTER,
+			SeedType::SEED_STARFRUIT,           // 杨桃卡 => 机枪豌豆僵尸
+			SeedType::SEED_ZOMBIE_BUNGEE,
+			SeedType::SEED_ZOMBIE_PAIL,
+			SeedType::SEED_ZOMBIE_DIGGER,
+			SeedType::SEED_ZOMBIE_SCREEN_DOOR,
+			SeedType::SEED_ZOMBIE_LADDER,
+			SeedType::SEED_MAGNETSHROOM,        // 磁力菇卡 => 高坚果僵尸
+			SeedType::SEED_ZOMBIE_FOOTBALL,
+			SeedType::SEED_ZOMBONI,
+			SeedType::SEED_ZOMBIE_BALLOON,
+			SeedType::SEED_ZOMBIE_GARGANTUAR,
+			SeedType::SEED_ZOMBIE_DANCER,
+		};
+		for (size_t i = 0; i < LENGTH(aIZOtherPackets) && aIZPacketCount < 16; i++)
+			aIZPackets[aIZPacketCount++] = aIZOtherPackets[i];
+		for (int i = 1; i < aIZPacketCount; i++)
+		{
+			SeedType aKey = aIZPackets[i];
+			int aKeyCost = Plant::GetCost(aKey);
+			int j = i - 1;
+			while (j >= 0 && Plant::GetCost(aIZPackets[j]) > aKeyCost)
+			{
+				aIZPackets[j + 1] = aIZPackets[j];
+				j--;
+			}
+			aIZPackets[j + 1] = aKey;
+		}
+		for (int i = 0; i < aIZPacketCount; i++)
+			mSeedBank->mSeedPackets[i].SetPacketType(aIZPackets[i]);
 	}
 	else if (mApp->IsScaryPotterLevel())
 	{
@@ -11773,7 +11793,6 @@ void Board::ToolkitDirectWin()
 		if (mNextSurvivalStageCounter == 0)
 		{
 			mCurrentWave = mNumWaves;
-			RemoveAllZombies();
 			FadeOutLevel();
 		}
 	}
@@ -11781,7 +11800,6 @@ void Board::ToolkitDirectWin()
 	{
 		if (mNextSurvivalStageCounter == 0)
 		{
-			RemoveAllZombies();
 			FadeOutLevel();
 		}
 	}
@@ -11795,13 +11813,11 @@ void Board::ToolkitDirectWin()
 		mCurrentWave = mNumWaves;
 		if (!IsSurvivalStageWithRepick())
 		{
-			RemoveAllZombies();
 		}
 		FadeOutLevel();
 	}
 	else
 	{
-		RemoveAllZombies();
 		FadeOutLevel();
 		mBoardFadeOutCounter = 200;
 	}

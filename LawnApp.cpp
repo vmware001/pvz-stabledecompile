@@ -92,6 +92,8 @@ PvzToolkitBridgeV1 gPvzToolkitBridge = {
 	{ 0 }, nullptr, 0, nullptr
 };
 
+extern unsigned int gPvzToolkitCheatDotRequestSeq;   // 2026-12-08: 作弊红点一次性请求
+extern bool ToolkitShouldDrawCheatDot();   // 2026-12-08: 作弊小红点
 static void PvzToolkitBridgeUpdate()
 {
 	Board* aBoard = gLawnApp != nullptr ? gLawnApp->mBoard : nullptr;
@@ -156,13 +158,17 @@ static void PvzToolkitBridgeUpdate()
 		{
 			Plant* aPlant = nullptr;
 			while (aBoard->IteratePlants(aPlant))
-				aPlant->mIsAsleep = false;
+			{
+				if (aPlant->mIsAsleep)
+					aPlant->SetSleeping(false);   // 正确唤醒: 移除睡觉贴图/动画, 而不是只改逻辑标志
+			}
 		}
 		if ((gPvzToolkitBridge.flags & TK_CHEAT_UNLOCK_LIMBO) && gLawnApp->mGameSelector != nullptr)
 			gLawnApp->mGameSelector->mUnlockSelectorCheat = true;
 
 		if (gPvzToolkitBridge.command == TK_COMMAND_UNLOCK_ALL)
 		{
+			gPvzToolkitCheatDotRequestSeq++;   // 一次性作弊: 红点 1 秒
 			aInfo->mLevel = 50;
 			aInfo->mFinishedAdventure = 1;
 			aInfo->mHasUnlockedMinigames = true;
@@ -188,6 +194,7 @@ static void PvzToolkitBridgeUpdate()
 
 	if (gPvzToolkitBridge.command == TK_COMMAND_DIRECT_WIN && gLawnApp != nullptr && gLawnApp->mBoard != nullptr)
 	{
+		gPvzToolkitCheatDotRequestSeq++;   // 一次性作弊: 红点 1 秒
 		gLawnApp->mBoard->ToolkitDirectWin();
 		gPvzToolkitBridge.command = TK_COMMAND_NONE;
 	}
@@ -225,6 +232,7 @@ static void PvzToolkitBridgeUpdate()
 		int aC = gPvzToolkitBridge.cmdC[aIndex];
 		int aD = gPvzToolkitBridge.cmdD[aIndex];
 		gPvzToolkitBridge.cmdTail++;
+		gPvzToolkitCheatDotRequestSeq++;   // 一次性命令: 红点 1 秒
 
 		Board* aBoard = gLawnApp != nullptr ? gLawnApp->mBoard : nullptr;
 		if (aBoard == nullptr)
@@ -947,6 +955,13 @@ void LawnApp::Redraw(Rect* theClipRect)
 		AndroidDebug::MaybeSaveScreenshot(mSDLRenderer);
 	}
 #endif
+	// 2026-12-08: 修改器作弊提示 — 画在所有 UI 之上, 游戏窗口真正的左下角
+	if (mBoard != nullptr && ToolkitShouldDrawCheatDot())
+	{
+		SDL_FRect aDotRect = { 8.0f, (float)mHeight - 14.0f, 5.0f, 5.0f };   // 2026-12-08: 缩小到原来的 1/4
+		SDL_SetRenderDrawColor(mSDLRenderer, 230, 30, 30, 255);
+		SDL_RenderFillRect(mSDLRenderer, &aDotRect);
+	}
 	SDL_RenderPresent(mSDLRenderer);
 #ifdef __ANDROID__
 	{
