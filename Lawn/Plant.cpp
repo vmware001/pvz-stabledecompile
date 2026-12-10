@@ -127,18 +127,18 @@ int* GetIZombiePlantCosts(GameMode theMode)
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_SQUASH_HEAD] = 50;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = 75;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_GATLING_HEAD] = 100;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_CABBAGEPULT_HEAD] = 100;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_KERNELPULT_HEAD] = 100;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_UMBRELLA_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_CABBAGEPULT_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_KERNELPULT_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_UMBRELLA_HEAD] = 125;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_STARFRUIT_HEAD] = 125;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_JALAPENO_HEAD] = 125;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_GLOOMSHROOM_HEAD] = 150;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_WALLNUT_HEAD] = 150;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SNOW_PEA_HEAD] = 175;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_JALAPENO_HEAD] = 175;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_GLOOMSHROOM_HEAD] = 200;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_WALLNUT_HEAD] = 125;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SNOW_PEA_HEAD] = 100;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_TALLNUT_HEAD] = 200;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_REPEATER_HEAD] = 200;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_MELONPULT_HEAD] = 300;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_THREEPEATER_HEAD] = 325;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_REPEATER_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_MELONPULT_HEAD] = 150;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_THREEPEATER_HEAD] = 100;
         aPlantZombieModeCostsInitialized = true;
     }
     if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
@@ -2297,6 +2297,13 @@ void Plant::UpdateCactus()
 //0x461320
 void Plant::UpdateChomper()
 {
+    // 寒冰减速: 与射手/产阳光植物一致, 隔帧整帧跳过, 让吃咬/消化状态机和半速动画同步.
+    // mStateCountdown 的通用递减在 UpdateAbilities 里, 那里对大嘴花也做了同样的隔帧保护;
+    // 这里再加一层, 保证索敌/状态切换/anim_bite|anim_chew|anim_swallow 的触发都严格跟着动画走,
+    // 不会出现 anim_bite 还没播完僵尸就被吃掉. 70/4000 的原值不变, 只是推进速度减半.
+    if (mChilledCounter > 0 && (mBoard->mMainCounter & 1) != 0)
+        return;
+
     Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
     if (mState == PlantState::STATE_READY)
     {
@@ -3208,7 +3215,12 @@ void Plant::UpdateAbilities()
     UpdateShooting();
 
     if (mStateCountdown > 0)
-        mStateCountdown--;
+    {
+        // 大嘴花寒冰减速: 吃咬/消化整个状态机只由 mStateCountdown 驱动, 计数与半速动画一样隔帧推进.
+        // 其它植物保持每帧递减; 非寒冰状态的大嘴花也保持原速.
+        if (mSeedType != SeedType::SEED_CHOMPER || mChilledCounter <= 0 || (mBoard->mMainCounter & 1) == 0)
+            mStateCountdown--;
+    }
 
     if (mApp->IsWallnutBowlingLevel())
     {
@@ -3368,8 +3380,10 @@ void Plant::UpdateReanimColor()
     }
     else if (mChilledCounter > 0)
     {
-        // 和被寒冰减速的僵尸一样变蓝
-        aColorOverride = Color(75, 75, 255);
+        // 被寒冰减速: 身体染成偏自然的冰蓝色(乘法着色).
+        // 之前用 Color(75,75,255) 把红绿通道压到 29% 显得太暗, 现在保留蓝色调但整体提亮;
+        // 仍然不叠加额外的蓝色 additive 外轮廓(见下面的 mEnableExtraAdditiveDraw).
+        aColorOverride = Color(150, 180, 255);
     }
     else
     {
@@ -4964,80 +4978,146 @@ namespace
         g->DrawRect(thePosX, thePosY, 40, 4);
     }
 
-    // 植物血量: 数字(mPlantHealth 默认单位) + 小血条.
-    // 同一格可能同时有主体/南瓜头/花盆/睡莲, 分别锚定到四个角, 保证互不遮挡:
+    // 植物血量标签的完整布局(植物局部坐标, 原点为格子左上角).
+    // 同一格可能同时有主体/南瓜头/花盆/睡莲, 锚点分别落在四个角:
     //   主体 -> 左上, 南瓜头 -> 右上, 花盆 -> 左下, 睡莲 -> 右下.
-    void ToolkitDrawPlantHealthInternal(Plant* thePlant, Graphics* g)
+    // 同一种植物在同一格叠了多株时, 首选锚点会完全重合; 实际避让由 Board::Draw 末尾的
+    // 全局血量 pass 统一处理(见 Zombie.cpp: ToolkitPlacePlantHealthRect), 这里只给出首选位置和包围盒.
+    struct ToolkitPlantHealthLabel
     {
+        SexyString mText;
+        Color mColor;
+        float mPercent;
+        int mTextX;
+        int mTextY;
+        int mBarX;
+        int mBarY;
+        bool mRightAligned;
+        int mLeft;
+        int mTop;
+        int mRight;
+        int mBottom;
+    };
+
+    // 判断这棵植物当前是否要显示血量, 并算出文本/锚点/包围盒. 返回 false 表示不显示.
+    bool ToolkitBuildPlantHealthLabel(Plant* thePlant, ToolkitPlantHealthLabel& theLabel)
+    {
+        if (thePlant == nullptr)
+            return false;
+
         if ((gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) == 0)
-            return;
+            return false;
 
         if (thePlant->mPlantHealth <= 0 || thePlant->mDead || thePlant->mSquished || thePlant->mPlantCol < 0)
-            return;
+            return false;
 
         if (thePlant->mPlantMaxHealth <= 0)
-            return;
+            return false;
 
         Board* aBoard = thePlant->mBoard;
         if (aBoard == nullptr || aBoard->mApp == nullptr || aBoard->mApp->mGameScene != GameScenes::SCENE_PLAYING)
-            return;
+            return false;
         // 用户要求: 只在鼠标指着这棵植物时显示数字和血条, 移开就隐藏(满血植物也显示).
-        if (aBoard->mApp->mWidgetManager == nullptr)
-            return;
+        if (aBoard->mApp->mWidgetManager == nullptr || aBoard->mApp->mDDInterface == nullptr)
+            return false;
         int aMouseX = aBoard->mApp->mWidgetManager->mLastMouseX - aBoard->mX - aBoard->mApp->mDDInterface->mWideScreenOffsetX;
         int aMouseY = aBoard->mApp->mWidgetManager->mLastMouseY - aBoard->mY - aBoard->mApp->mDDInterface->mWideScreenOffsetY;
         if (!thePlant->GetPlantRect().Contains(aMouseX, aMouseY))
-            return;
+            return false;
 
-        float aPercent = ToolkitPlantHealthPercent(thePlant->mPlantHealth, thePlant->mPlantMaxHealth);
-        Color aColor = ToolkitPlantHealthColor(aPercent);
-        SexyString aText = StrFormat(_S("%d"), thePlant->mPlantHealth);
+        theLabel.mPercent = ToolkitPlantHealthPercent(thePlant->mPlantHealth, thePlant->mPlantMaxHealth);
+        theLabel.mColor = ToolkitPlantHealthColor(theLabel.mPercent);
+        theLabel.mText = StrFormat(_S("%d"), thePlant->mPlantHealth);
 
         // 2026-12-09: 植物血量标签附加状态(大嘴花消化剩余 / 磁力菇冷却剩余), 单位秒(100 帧/秒).
         if (thePlant->mSeedType == SeedType::SEED_CHOMPER &&
             thePlant->mState == PlantState::STATE_CHOMPER_DIGESTING && thePlant->mStateCountdown > 0)
-            aText += StrFormat(_S("  DIG %.1fs"), thePlant->mStateCountdown / 100.0f);
+            theLabel.mText += StrFormat(_S("  DIG %.1fs"), thePlant->mStateCountdown / 100.0f);
         else if ((thePlant->mSeedType == SeedType::SEED_MAGNETSHROOM ||
             thePlant->mSeedType == SeedType::SEED_GOLD_MAGNET) &&
             thePlant->mState == PlantState::STATE_MAGNETSHROOM_CHARGING && thePlant->mStateCountdown > 0)
-            aText += StrFormat(_S("  CD %.1fs"), thePlant->mStateCountdown / 100.0f);
+            theLabel.mText += StrFormat(_S("  CD %.1fs"), thePlant->mStateCountdown / 100.0f);
 
-        int aTextX = 2;
-        int aTextY = 1;
-        int aBarX = 2;
-        int aBarY = 19;
-        DrawStringJustification aTextJustification = DrawStringJustification::DS_ALIGN_LEFT;
+        theLabel.mTextX = 2;
+        theLabel.mTextY = 1;
+        theLabel.mBarX = 2;
+        theLabel.mBarY = 19;
+        theLabel.mRightAligned = false;
 
         if (thePlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
         {
             // 南瓜头(可与主体同格): 格子右上
-            aTextX = 78;
-            aTextY = 1;
-            aBarX = 78 - 40;
-            aBarY = 25;
-            aTextJustification = DrawStringJustification::DS_ALIGN_RIGHT;
+            theLabel.mTextX = 78;
+            theLabel.mTextY = 1;
+            theLabel.mBarX = 78 - 40;
+            theLabel.mBarY = 25;
+            theLabel.mRightAligned = true;
         }
         else if (thePlant->mSeedType == SeedType::SEED_FLOWERPOT)
         {
             // 花盆(屋顶, 可与主体同格): 格子左下
-            aTextX = 2;
-            aTextY = 58;
-            aBarX = 2;
-            aBarY = 76;
+            theLabel.mTextX = 2;
+            theLabel.mTextY = 58;
+            theLabel.mBarX = 2;
+            theLabel.mBarY = 76;
         }
         else if (thePlant->mSeedType == SeedType::SEED_LILYPAD)
         {
             // 睡莲(水池, 可与主体同格): 格子右下
-            aTextX = 78;
-            aTextY = 58;
-            aBarX = 78 - 40;
-            aBarY = 76;
-            aTextJustification = DrawStringJustification::DS_ALIGN_RIGHT;
+            theLabel.mTextX = 78;
+            theLabel.mTextY = 58;
+            theLabel.mBarX = 78 - 40;
+            theLabel.mBarY = 76;
+            theLabel.mRightAligned = true;
         }
 
-        ToolkitPlantDrawHealthBar(g, aBarX, aBarY, aPercent, aColor);
-        ToolkitPlantDrawOutlinedText(g, aText, aTextX, aTextY, aTextJustification);
+        // 包围盒: 文字 + 血条 + 黑描边. TodDrawString 的 Y 是基线, 字形画在 Y 上方, 所以要向上留 ascent.
+        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        int aTextWidth = aFont->StringWidth(theLabel.mText);
+        int aTextLeft = theLabel.mRightAligned ? theLabel.mTextX - aTextWidth : theLabel.mTextX;
+        int aTextRight = aTextLeft + aTextWidth;
+        int aBarRight = theLabel.mBarX + 40;
+
+        theLabel.mLeft = (aTextLeft < theLabel.mBarX ? aTextLeft : theLabel.mBarX) - 1;
+        theLabel.mRight = (aTextRight > aBarRight ? aTextRight : aBarRight) + 1;
+        theLabel.mTop = theLabel.mTextY - aFont->GetAscent() - 1;
+        theLabel.mBottom = theLabel.mBarY + 5;
+        return true;
     }
+
+    void ToolkitDrawPlantHealthInternal(Plant* thePlant, Graphics* g)
+    {
+        ToolkitPlantHealthLabel aLabel;
+        if (!ToolkitBuildPlantHealthLabel(thePlant, aLabel))
+            return;
+
+        ToolkitPlantDrawHealthBar(g, aLabel.mBarX, aLabel.mBarY, aLabel.mPercent, aLabel.mColor);
+        ToolkitPlantDrawOutlinedText(g, aLabel.mText, aLabel.mTextX, aLabel.mTextY,
+            aLabel.mRightAligned ? DrawStringJustification::DS_ALIGN_RIGHT : DrawStringJustification::DS_ALIGN_LEFT);
+    }
+}
+
+// 供全局血量 pass 做"多株错开"布局: 返回植物血量标签在板内的包围盒(已加上植物坐标),
+// 返回 false 表示这棵植物现在不显示血量. 同一格叠多株时, 全局 pass 会用这个盒子互相避让.
+bool ToolkitGetPlantHealthLabelRect(Plant* thePlant, int& theLeft, int& theTop, int& theRight, int& theBottom)
+{
+    theLeft = 0;
+    theTop = 0;
+    theRight = 0;
+    theBottom = 0;
+
+    if (thePlant == nullptr)
+        return false;
+
+    ToolkitPlantHealthLabel aLabel;
+    if (!ToolkitBuildPlantHealthLabel(thePlant, aLabel))
+        return false;
+
+    theLeft = thePlant->mX + aLabel.mLeft;
+    theTop = thePlant->mY + aLabel.mTop;
+    theRight = thePlant->mX + aLabel.mRight;
+    theBottom = thePlant->mY + aLabel.mBottom;
+    return true;
 }
 
 // 植物血量: 由 Board::Draw 末尾的全局绘制 pass 在鼠标指着的植物上绘制(画在最顶层, 不会被僵尸盖住).
@@ -5049,40 +5129,78 @@ void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g)
 // 黄油定身贴图(IMAGE_REANIM_CORNPULT_BUTTER_SPLAT)在各植物头部的固定本地位置.
 // 坐标系: Plant::Draw 内 BeginDraw 已平移到 (mX,mY), 即格子左上角为原点; 植物本体画在 (0, 60+PlantDrawHeightOffset) 附近.
 // mX 为黄油贴图左上角的格内横坐标, mYExtra 为相对于 PlantDrawHeightOffset 的纵向偏移(花盆/水面浮动仍跟随).
-// 默认 (38, -8) 即原来所有植物共用的位置; 新模式 94 植物池及常用植物按头部造型逐类微调.
+// 换算方法: 贴图的可见黄油内容相对左上角约为 (+4.5,+4) 起、34x41.5 大小, 中心 = (mX+21.3, mYExtra+PlantDrawHeightOffset+24.5).
+// 取值按"黄油中心落在眼睛连线中心上方约 8px"标定: 17 种用第 8 轮实测截图(round7_butter_all17)逐格量眼睛,
+// 其余类型用游戏内植物立绘逐类核对头部/眼睛(蘑菇看伞盖下沿、投手看篮子下沿的脸、坚果看脸中缝), 保证不悬浮、不偏到侧边.
+// 查不到类型时回落到 (18.5,-7.5), 即黄油中心约在格内 (40,17), 大致压在多数植物头顶.
 static const struct PlantButterPosEntry { SeedType mSeedType; float mX; float mYExtra; } gPlantButterPos[] = {
-    // 豌豆系: 头部在顶部中央偏左
-    { SeedType::SEED_PEASHOOTER,        34.0f,  -6.0f },
-    { SeedType::SEED_REPEATER,          34.0f,  -6.0f },
-    { SeedType::SEED_GATLINGPEA,        34.0f,  -6.0f },
-    { SeedType::SEED_SNOWPEA,           34.0f, -10.0f },  // 头部更高
-    { SeedType::SEED_SPLITPEA,          34.0f,  -6.0f },
-    // 蘑菇系: 伞盖居中, 小喷菇低矮
-    { SeedType::SEED_FUMESHROOM,        30.0f,   0.0f },
-    { SeedType::SEED_PUFFSHROOM,        34.0f,   4.0f },
-    { SeedType::SEED_GLOOMSHROOM,       32.0f,   2.0f },
-    { SeedType::SEED_SCAREDYSHROOM,     34.0f,  -4.0f },
-    { SeedType::SEED_SUNSHROOM,         36.0f,   0.0f },
-    // 生产/坚果系: 向日葵花盘在右侧, 坚果本体即"头"
-    { SeedType::SEED_SUNFLOWER,         46.0f,  -4.0f },  // 花盘偏右
-    { SeedType::SEED_WALLNUT,           36.0f,   4.0f },
-    { SeedType::SEED_TALLNUT,           36.0f,  -2.0f },
-    { SeedType::SEED_SQUASH,            32.0f,  -2.0f },  // 歪头, 头部偏左上
-    // 投手/三线/杨桃/保护伞: 发射篮或叶冠在顶部
-    { SeedType::SEED_THREEPEATER,       36.0f,  -8.0f },
-    { SeedType::SEED_CABBAGEPULT,       32.0f, -12.0f },
-    { SeedType::SEED_KERNELPULT,        36.0f, -14.0f },
-    { SeedType::SEED_MELONPULT,         36.0f, -14.0f },
-    { SeedType::SEED_WINTERMELON,       36.0f, -14.0f },
-    { SeedType::SEED_STARFRUIT,         36.0f,  -2.0f },  // 海星在茎顶中央
-    { SeedType::SEED_UMBRELLA,          34.0f, -10.0f },
+    // 豌豆/射手系: 脸在头部右侧(朝右), 眼睛在头圆中心偏右
+    { SeedType::SEED_PEASHOOTER,        22.5f,  -6.5f },
+    { SeedType::SEED_REPEATER,          15.5f,  -5.5f },
+    { SeedType::SEED_SNOWPEA,           30.5f,  -5.5f },
+    { SeedType::SEED_GATLINGPEA,        18.5f,  -4.5f },
+    { SeedType::SEED_SPLITPEA,          20.5f,  -5.5f },
+    { SeedType::SEED_LEFTPEATER,        14.5f,  -6.5f },   // 镜像, 头在左
+    { SeedType::SEED_THREEPEATER,        8.5f,  -7.5f },   // 三头斜列, 压中间那个头
+    // 生产系: 向日葵花盘在格内偏左(实测眼睛 x=34), 不是原来的右侧
+    { SeedType::SEED_SUNFLOWER,         12.5f,  -7.5f },
+    { SeedType::SEED_TWINSUNFLOWER,     20.5f, -12.5f },
+    { SeedType::SEED_MARIGOLD,          15.5f,  -4.5f },
+    // 坚果系: 本体就是头, 眼睛在脸中上部
+    { SeedType::SEED_WALLNUT,           18.5f,  -2.5f },
+    { SeedType::SEED_TALLNUT,           23.5f, -22.5f },   // 高坚果很高, 脸在最上面
+    { SeedType::SEED_EXPLODE_O_NUT,     18.5f,  -2.5f },
+    { SeedType::SEED_GIANT_WALLNUT,     18.5f, -22.5f },   // 1.4 倍绘制, 近似取高坚果
+    // 蘑菇系: 伞盖是"头顶", 眼睛在伞盖下沿/菌柄上, 黄油压盖沿+眼睛
+    { SeedType::SEED_PUFFSHROOM,        30.5f,  14.5f },
+    { SeedType::SEED_SUNSHROOM,         18.5f,  12.5f },
+    { SeedType::SEED_FUMESHROOM,        34.5f,  14.5f },
+    { SeedType::SEED_HYPNOSHROOM,       23.5f,  17.5f },
+    { SeedType::SEED_SCAREDYSHROOM,     14.5f,  36.5f },
+    { SeedType::SEED_ICESHROOM,         23.5f,  -2.5f },
+    { SeedType::SEED_DOOMSHROOM,        18.5f, -12.5f },
+    { SeedType::SEED_SEASHROOM,         23.5f,  -5.5f },
+    { SeedType::SEED_MAGNETSHROOM,      28.5f,   7.5f },
+    { SeedType::SEED_GLOOMSHROOM,       20.5f,  -8.5f },
+    // 投手系: 黄油落在发射篮下沿的"脸"上
+    { SeedType::SEED_CABBAGEPULT,       25.5f,  19.5f },
+    { SeedType::SEED_KERNELPULT,        26.5f,  19.5f },
+    { SeedType::SEED_MELONPULT,         26.5f,  19.5f },
+    { SeedType::SEED_WINTERMELON,       26.5f,  19.5f },
+    { SeedType::SEED_COBCANNON,         22.5f,  12.5f },
+    // 其它叶冠/花头/果实
+    { SeedType::SEED_CATTAIL,           23.5f,  -2.5f },   // 猫头在顶部
+    { SeedType::SEED_STARFRUIT,         24.5f,  -0.5f },
+    { SeedType::SEED_CACTUS,            12.5f,  -7.5f },
+    { SeedType::SEED_BLOVER,            16.5f,  -7.5f },
+    { SeedType::SEED_UMBRELLA,          23.5f,   7.5f },   // 叶冠顶部, 不是原来更靠上
+    { SeedType::SEED_SQUASH,            25.5f,  -8.5f },
+    { SeedType::SEED_CHOMPER,            3.5f, -10.5f },   // 大头, 眼睛在左上
+    { SeedType::SEED_TANGLEKELP,        13.5f, -11.5f },
+    { SeedType::SEED_JALAPENO,           8.5f,   3.5f },
+    { SeedType::SEED_GARLIC,            23.5f,  19.5f },
+    { SeedType::SEED_PUMPKINSHELL,      23.5f,  -7.5f },   // 壳的口沿
+    { SeedType::SEED_TORCHWOOD,         16.5f,  22.5f },   // 木头脸在火焰下方
+    { SeedType::SEED_PLANTERN,          18.5f, -17.5f },   // 灯笼罩
+    // 矮生/非植物本体(没有明显的脸): 压在本体顶部, 避免悬空
+    { SeedType::SEED_POTATOMINE,        25.5f,  22.5f },
+    { SeedType::SEED_SPIKEWEED,         18.5f,  17.5f },
+    { SeedType::SEED_SPIKEROCK,         20.5f,  15.5f },
+    { SeedType::SEED_LILYPAD,           16.5f,   2.5f },
+    { SeedType::SEED_FLOWERPOT,         23.5f, -18.5f },
+    { SeedType::SEED_CHERRYBOMB,        21.5f,  -2.5f },
+    { SeedType::SEED_GRAVEBUSTER,       16.5f,  -2.5f },
+    { SeedType::SEED_INSTANT_COFFEE,    23.5f,   7.5f },
+    { SeedType::SEED_GOLD_MAGNET,       20.5f,   2.5f },
+    { SeedType::SEED_IMITATER,          18.5f,  -7.5f },   // 变身成别的植物, 用通用位置
+    { SeedType::SEED_SPROUT,            18.5f,   0.0f },
 };
 
-// 查不到类型时用原默认位置(格中央顶部).
+// 查不到类型时回落到格内中央顶部(黄油中心约 (40,17)).
 static void GetPlantButterPos(SeedType theSeedType, float& theX, float& theYExtra)
 {
-    theX = 38.0f;
-    theYExtra = -8.0f;
+    theX = 18.5f;
+    theYExtra = -7.5f;
     for (int i = 0; i < sizeof(gPlantButterPos) / sizeof(gPlantButterPos[0]); i++)
     {
         if (gPlantButterPos[i].mSeedType == theSeedType)

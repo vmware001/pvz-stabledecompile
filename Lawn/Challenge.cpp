@@ -5134,7 +5134,8 @@ void Challenge::IZombiePlacePlants(SeedType theSeedType, int theCount, int theGr
 				bool aRestrictSplitPea = (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
 					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && theSeedType == SEED_SPLITPEA;
+					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES) && theSeedType == SEED_SPLITPEA;
 				if ((!aRestrictSplitPea && theSeedType != SEED_WALLNUT && theSeedType != SEED_TORCHWOOD) ||
 					(aRestrictSplitPea && aCol > 0) ||
 					((theSeedType == SEED_WALLNUT || theSeedType == SEED_TORCHWOOD) && aColumns - aCol <= 3))
@@ -5462,11 +5463,12 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 			}
 
 
-			// 黑夜增强 / 黑夜困难 / 黑夜泳池: 每个小喷菇 50% 概率替换成攻击性植物
+			// 黑夜增强 / 黑夜困难 / 黑夜泳池 / 黑夜植物僵尸: 每个小喷菇 50% 概率替换成攻击性植物
 			if (aOldType == SEED_PUFFSHROOM && aNewType == aOldType &&
 				(mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && Rand(100) < 50)
+					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+					mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES) && Rand(100) < 50)
 			{
 				SeedType aPuffReplacement = IZombiePickAttackingPlantForPuffshroom(aPuffshroomUsed);
 				if (aPuffReplacement != SEED_NONE)
@@ -5567,7 +5569,8 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 
 		if ((mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && mSurvivalStage >= 10)
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES) && mSurvivalStage >= 10)
 		{
 			if (aOldType == SEED_KERNELPULT && Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 50))
 				aNewType = SEED_MELONPULT;   // 屋顶夜西瓜概率: 25% -> 10%, 其它模式不变
@@ -5576,7 +5579,8 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 		}
 		if ((mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT) && mSurvivalStage >= 20)
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES) && mSurvivalStage >= 20)
 		{
 			if (aNewType == SEED_MELONPULT &&
 				Rand(100) < (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ? 10 : 20))
@@ -5594,6 +5598,21 @@ void Challenge::IZombieStrengthenPlants(bool theSpecialFormation, int theFormati
 
 		if (!theSpecialFormation && theFormationType == 5 && aOldType == SEED_CHOMPER && Rand(100) < 30)
 			aNewType = SEED_HYPNOSHROOM;
+
+		// 2026-12-10: 爆炸主题(特殊阵型 1 = 土豆雷 x9 + 大嘴花 x8)里, 大嘴花有 1/3 概率替换成魅惑菇.
+		// 只对 5 个增强类模式(增强 91 / 困难 90 / 泳池黑夜 92 / 黑夜屋顶 93 / 植物僵尸 94)生效,
+		// 且必须是"爆炸主题"(特殊阵型); 其它主题(含综合阵里的大嘴花)和其它模式完全不变.
+		// 概率是独立的一次 Rand(3) == 0, 与前面泳池黑夜水路大嘴花 1/2 替换互不叠加(那一步已改掉的这里跳过).
+		if (theSpecialFormation && theFormationType == 1 &&
+			(mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
+				mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
+				mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
+				mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+				mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES) &&
+			aOldType == SEED_CHOMPER && aNewType == aOldType && Rand(3) == 0)
+		{
+			aNewType = SEED_HYPNOSHROOM;
+		}
 
 		aPlants[aPlantCount] = aPlant;
 		aOldTypes[aPlantCount] = aOldType;
@@ -6077,77 +6096,13 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_SPLITPEA, 1, 4);
 		IZombiePlacePlants(SEED_MAGNETSHROOM, 1, 4);
 		break;
-	case GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES:
-	{
-		// 新植物僵尸模式(普通黑夜): 植物只允许用
-		//   豌豆射手/坚果墙/机枪射手/倭瓜/高坚果/向日葵/小喷菇/寒冰射手/大喷菇.
-		// 向日葵/小喷菇按原版(非满花)规则: 小喷菇按关卡公式随机, 向日葵 = 8 - 小喷菇.
-		int aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 4), ClampInt(3 + mSurvivalStage / 2, 2, 6));
-		if (mSurvivalStage == 0)
-			aPuffshroomCount = 0;
-		else if (mSurvivalStage == 1)
-			aPuffshroomCount = 1;
-		else if (mSurvivalStage >= 10)
-			aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 5), ClampInt(3 + mSurvivalStage / 2, 2, 7));
-		int aSunflowerCount = 8 - aPuffshroomCount;
-		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
-		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
-
-		// 坚果墙/高坚果: 完整沿用黑夜加强版综合阵规则 — 总数 1 棵随机格,
-		// 第 1~10 关固定坚果墙, 第 11 关起 50% 升级为高坚果.
-		int aWallTotal = 1;
-		int aTallnutCount = (mSurvivalStage >= 10 && Rand(100) < 50) ? 1 : 0;
-		int aWallnutCount = aWallTotal - aTallnutCount;
-		if (aWallnutCount > 0)
-			IZombiePlacePlants(SEED_WALLNUT, aWallnutCount, -1);
-		if (aTallnutCount > 0)
-			IZombiePlacePlants(SEED_TALLNUT, aTallnutCount, -1);
-
-		// 倭瓜 2~3 棵
-		int aSquashCount = RandRangeInt(2, 3);
-		IZombiePlacePlants(SEED_SQUASH, aSquashCount, -1);
-
-		// 剩余主体 = 25 - 8 - 1(坚果) - 倭瓜; 植物池按权重随机(包含新植物僵尸对应的植物)
-		int aAttackers = 25 - (aSunflowerCount + aPuffshroomCount) - aWallTotal - aSquashCount;
-		const SeedType aAttackerTypes[] = {
-			SEED_PEASHOOTER, SEED_REPEATER, SEED_GATLINGPEA, SEED_SNOWPEA, SEED_FUMESHROOM,
-			SEED_THREEPEATER, SEED_CABBAGEPULT, SEED_KERNELPULT, SEED_MELONPULT, SEED_STARFRUIT,
-			SEED_GLOOMSHROOM, SEED_UMBRELLA
-		};
-		const int aAttackerWeights[] = { 15, 10, 6, 12, 8, 8, 8, 8, 6, 5, 5, 4 };
-		int aTypeCounts[LENGTH(aAttackerTypes)] = {0};
-		// 每种至少 1 棵(共 12 种; 剩余 1~2 棵按权重补, 实际每关 13~14 棵输出)
-		for (int i = 0; i < LENGTH(aAttackerTypes) && i < aAttackers; i++)
-			aTypeCounts[i] = 1;
-		int aRemaining = aAttackers - min((int)LENGTH(aAttackerTypes), aAttackers);
-		for (int aIndex = 0; aIndex < aRemaining; aIndex++)
-		{
-			int aTotalWeight = 0;
-			for (int i = 0; i < LENGTH(aAttackerTypes); i++)
-				aTotalWeight += aAttackerWeights[i];
-			int aPick = Rand(aTotalWeight);
-			for (int i = 0; i < LENGTH(aAttackerTypes); i++)
-			{
-				if (aPick < aAttackerWeights[i])
-				{
-					aTypeCounts[i]++;
-					break;
-				}
-				aPick -= aAttackerWeights[i];
-			}
-		}
-		for (int i = 0; i < LENGTH(aAttackerTypes); i++)
-		{
-			if (aTypeCounts[i] > 0)
-				IZombiePlacePlantsEvenly(aAttackerTypes[i], aTypeCounts[i], -1);
-		}
-		break;
-	}
 	case GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT:
+	// 2026-12-10: 植物僵尸模式完全复用黑夜加强版(91)的植物生成/强化规则, 不再单独生成.
+	case GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS:
 	{
 		if (mSurvivalStage == 10) // @Patoke: add achievement
@@ -6170,7 +6125,8 @@ void Challenge::IZombieInitLevel()
 		{
 			aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 5), ClampInt(3 + mSurvivalStage / 2, 2, 7));
 		}
-		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED)
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 			aPuffshroomCount = min(aPuffshroomCount, 5);
 		int aVanillaSunflower = 8 - aPuffshroomCount;
 		int aSunflowerCount = aVanillaSunflower;
@@ -6199,20 +6155,22 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
 		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
 
-		// 增强 / 困难 / 泳池黑夜 / 黑夜屋顶: 特殊阵型概率 40%, 且主题按"越久没出现越容易"加权、禁止连续三把同一主题;
+		// 增强 / 困难 / 泳池黑夜 / 黑夜屋顶 / 植物僵尸: 特殊阵型概率 40%, 且主题按"越久没出现越容易"加权、禁止连续三把同一主题;
 		// 原版 IZE 无尽和满花保持原版: 特殊阵型 1/5、主题均匀随机, 不做记录、不加权.
 		bool aUseThemeWeights = mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
 			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT;
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
 
-		// 增强 / 困难 / 泳池黑夜: 特殊阵型概率提高到 40%(其它模式维持原版 1/5)
+		// 增强 / 困难 / 泳池黑夜 / 植物僵尸: 特殊阵型概率提高到 40%(其它模式维持原版 1/5)
 		bool aSpecialFormation;
 		if (aForcedFormation >= 0)
 		{
 			aSpecialFormation = aForcedFormation <= 4;
 		}
 		else if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 		{
 			aSpecialFormation = Rand(100) < 40 && mSurvivalStage >= 1;
 		}
@@ -6340,7 +6298,8 @@ void Challenge::IZombieInitLevel()
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
 			IZombiePlaceExtraPlants(30);
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT ||
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 			IZombieStrengthenPlants(aSpecialFormation, aFormationType);
 		// 黑夜屋顶: 每格再铺一个花盆(屋顶植物必须种在花盆上), 空着的格子补一棵基础植物
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT)

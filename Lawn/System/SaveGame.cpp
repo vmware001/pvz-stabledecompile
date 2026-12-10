@@ -19,6 +19,9 @@
 
 #include <memory>
 
+// 大喷菇僵尸专用的左向 FumeCloud 定义(在 Zombie.cpp 中克隆).
+extern TodParticleDefinition* GetFumeCloudLeftDefinition();
+
 #ifdef _GOTY
 static const char* FILE_COMPILE_TIME_STRING = "Dec 10 201014:56:46";
 static const char* FILE_COMPILE_TIME_STRING2 = "Jul  2 201011:47:03";
@@ -144,6 +147,11 @@ void SaveGameContext::SyncParticleDef(TodParticleDefinition*& theDefinition)
 		{
 			theDefinition = nullptr;
 		}
+		else if (aParticleType == (int)ParticleEffect::NUM_PARTICLES)
+		{
+			// 自定义左向 FumeCloud 不属于 gParticleDefArray, 用末尾哨兵值单独恢复.
+			theDefinition = GetFumeCloudLeftDefinition();
+		}
 		else if (aParticleType >= 0 && aParticleType < (int)ParticleEffect::NUM_PARTICLES)
 		{
 			theDefinition = &gParticleDefArray[aParticleType];
@@ -165,6 +173,8 @@ void SaveGameContext::SyncParticleDef(TodParticleDefinition*& theDefinition)
 				break;
 			}
 		}
+		if (theDefinition == GetFumeCloudLeftDefinition())
+			aParticleType = (int)ParticleEffect::NUM_PARTICLES;
 		SyncInt(aParticleType);
 	}
 }
@@ -284,6 +294,13 @@ void SyncParticleEmitter(TodParticleSystem* theParticleSystem, TodParticleEmitte
 	if (theContext.mReading)
 	{
 		theContext.SyncInt(aEmitterDefIndex);
+		if (theParticleEmitter == nullptr || theParticleSystem->mParticleDef == nullptr ||
+			theParticleSystem->mParticleDef->mEmitterDefs == nullptr || aEmitterDefIndex < 0 ||
+			aEmitterDefIndex >= theParticleSystem->mParticleDef->mEmitterDefCount)
+		{
+			theContext.mFailed = true;
+			return;
+		}
 		theParticleEmitter->mParticleSystem = theParticleSystem;
 		theParticleEmitter->mEmitterDef = &theParticleSystem->mParticleDef->mEmitterDefs[aEmitterDefIndex];
 	}
@@ -311,6 +328,15 @@ void SyncParticleSystem(Board* theBoard, TodParticleSystem* theParticleSystem, S
 	theContext.SyncParticleDef(theParticleSystem->mParticleDef);
 	if (theContext.mReading)
 	{
+		// 兼容修复前写出的坏档: 自定义左向 FumeCloud 曾被记录成 PARTICLE_NONE.
+		// 粒子系统自身的 mEffectType 仍保留 FUMECLOUD, 可据此恢复原自定义定义而不丢档.
+		if (theParticleSystem->mParticleDef == nullptr && theParticleSystem->mEffectType == ParticleEffect::PARTICLE_FUMECLOUD)
+			theParticleSystem->mParticleDef = GetFumeCloudLeftDefinition();
+		if (theContext.mFailed || theParticleSystem->mParticleDef == nullptr)
+		{
+			theContext.mFailed = true;
+			return;
+		}
 		theParticleSystem->mParticleHolder = theBoard->mApp->mEffectSystem->mParticleHolder;
 	}
 

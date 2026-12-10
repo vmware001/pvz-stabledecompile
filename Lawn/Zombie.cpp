@@ -26,6 +26,8 @@
 
 // 植物血量(在 Plant.cpp): 由本文件的全局绘制 pass 在鼠标指着的植物上画, 保证在最顶层.
 extern void ToolkitDrawPlantHealth(Plant* thePlant, Graphics* g);
+// 同一格可能叠多株植物: 返回这株植物血量标签在板内的包围盒, 供全局 pass 做互相避让(不再重叠).
+extern bool ToolkitGetPlantHealthLabelRect(Plant* thePlant, int& theLeft, int& theTop, int& theRight, int& theBottom);
 
 static bool IsNewPlantZombieType(ZombieType theType);
 
@@ -968,36 +970,46 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         break;
     case ZombieType::ZOMBIE_THREEPEATER_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_KERNELPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_UMBRELLA_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 500;
+        // 2026-12-10: 不能把 270+370 直接塞进本体血量(body=640 时临界值 640/3-1=212,
+        // 工具血条显示 (640-212)/20 -> 22 颗豌豆, 和原版路障的 28 颗不一致).
+        // 改成原版路障结构: 本体 270 + 路障护甲 370; 临界值按 bodyMax=270 算(=89),
+        // 显示 (270+370-89)/20 -> 28 颗豌豆. 路障只作为隐形护甲, 贴图隐藏, 保留植物头.
+        mBodyHealth = mBodyMaxHealth = 270;
+        mHelmType = HelmType::HELMTYPE_TRAFFIC_CONE;
+        mHelmHealth = mHelmMaxHealth = 370;
+        AttachHelmet();
+        // AttachHelmet 会把 anim_cone 放进 RENDER_GROUP_OVER_HELMET/HELMET, 这里再整体隐藏,
+        // 这样只有护甲血量和扣血顺序生效, 画面上仍然只有保护伞植物头.
+        ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
         break;
     case ZombieType::ZOMBIE_MELONPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 200;
         break;
     case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_STARFRUIT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
         mPhaseCounter = 150;
         break;
     }
@@ -5459,7 +5471,7 @@ void Zombie::Update()
         }
         else
         {
-            if (mPhaseCounter > 0 && !IsImmobilizied())
+            if (mPhaseCounter > 0 && (mZombieType == ZombieType::ZOMBIE_JALAPENO_HEAD || !IsImmobilizied()))
             {
                 // 寒冰减速: 被减速的僵尸攻击/行动也按半速推进(隔帧自减), 和植物一样.
                 if (!IsMovingAtChilledSpeed() || mZombiePhase == ZombiePhase::PHASE_DANCER_RISING ||
@@ -7915,6 +7927,9 @@ namespace
 
     // 与 ToolkitDrawZombieHealth 内部完全一致的显示文本(全局布局测宽用).
     // 2026-12-09: 血量标签附加状态(冰冻剩余时间 / 舞王下次召唤时间), 单位秒(游戏逻辑 100 帧/秒).
+    // 2026-12-10: 新增寒冰减速(CHI)和黄油定身(BTR)剩余时间; 普通僵尸和魅惑僵尸都走这里,
+    //   不做魅惑判断。FRZ 是 mIceTrapCounter 的完全冻结，CHI 是冰豌豆等的减速，二者可同时显示。
+    //   黄油定身用 mButteredCounter(ApplyButter 里设为 400 帧 = 4 秒).
     SexyString ToolkitGetZombieStatusText(Zombie* theZombie)
     {
         SexyString aStatusText;
@@ -7923,6 +7938,12 @@ namespace
 
         if (theZombie->mIceTrapCounter > 0)
             aStatusText += StrFormat(_S("  FRZ %.1fs"), theZombie->mIceTrapCounter / 100.0f);
+
+        if (theZombie->mChilledCounter > 0)
+            aStatusText += StrFormat(_S("  CHI %.1fs"), theZombie->mChilledCounter / 100.0f);
+
+        if (theZombie->mButteredCounter > 0)
+            aStatusText += StrFormat(_S("  BTR %.1fs"), theZombie->mButteredCounter / 100.0f);
 
         if (theZombie->mZombieType == ZombieType::ZOMBIE_DANCER && theZombie->mSummonCounter > 0)
             aStatusText += StrFormat(_S("  SUM %.1fs"), theZombie->mSummonCounter / 100.0f);
@@ -8332,6 +8353,109 @@ namespace
             theRect.mBottom = aBarBottom;
         }
     }
+
+    // ---- 植物血量标签的避让 ----------------------------------------------------
+    // 同一格叠了多株植物时(同格叠种), 每株的首选锚点可能完全一样(例如两株豌豆射手都在左上角),
+    // 直接画就会出现"两株血量重叠". 这里和僵尸标签共用同一张 aPlaced 占位表:
+    // 首选位置被占用就按 下 -> 上 -> 左右 的顺序错开, 直到找到不重叠的位置.
+    // 所有尝试都有固定上限, 极端拥挤时返回 false(调用方不画这一株), 不会出现无限循环/越界.
+    // 容差: 植物标签的四个角锚点(主体左上/南瓜右上/花盆左下/睡莲右下)历史上血条就有 4px 的
+    // 贴边重叠, 这种贴边不算"挡住", 否则单格四层(睡莲+花盆+主体+南瓜)也会被无谓地全部挤走;
+    // 只有两个方向都真的压在一起才挪位, 同一种植物的第 2/3/... 株仍然会被完整错开.
+    const int TOOLKIT_PLANT_LABEL_OVERLAP_TOLERANCE = 6;
+
+    bool ToolkitPlantLabelRectsConflict(const ToolkitHealthRect& theA, const ToolkitHealthRect& theB)
+    {
+        int aOverlapX = (theA.mRight < theB.mRight ? theA.mRight : theB.mRight) -
+            (theA.mLeft > theB.mLeft ? theA.mLeft : theB.mLeft);
+        int aOverlapY = (theA.mBottom < theB.mBottom ? theA.mBottom : theB.mBottom) -
+            (theA.mTop > theB.mTop ? theA.mTop : theB.mTop);
+        return aOverlapX > TOOLKIT_PLANT_LABEL_OVERLAP_TOLERANCE &&
+            aOverlapY > TOOLKIT_PLANT_LABEL_OVERLAP_TOLERANCE;
+    }
+
+    bool ToolkitTryPlacePlantHealthRect(int theBaseLeft, int theBaseTop, int theBaseRight, int theBaseBottom,
+        int theOffsetX, int theOffsetY, const ToolkitHealthRect* thePlaced, int thePlacedCount,
+        ToolkitHealthRect& theResult)
+    {
+        ToolkitHealthRect aRect;
+        aRect.mLeft = theBaseLeft + theOffsetX;
+        aRect.mTop = theBaseTop + theOffsetY;
+        aRect.mRight = theBaseRight + theOffsetX;
+        aRect.mBottom = theBaseBottom + theOffsetY;
+
+        if (aRect.mLeft < 0 || aRect.mRight > BOARD_WIDTH || aRect.mTop < 0 || aRect.mBottom > BOARD_HEIGHT)
+            return false;
+
+        for (int k = 0; k < thePlacedCount; k++)
+        {
+            if (ToolkitPlantLabelRectsConflict(aRect, thePlaced[k]))
+                return false;
+        }
+
+        theResult = aRect;
+        return true;
+    }
+
+    bool ToolkitPlacePlantHealthRect(const ToolkitHealthRect& thePreferredRect,
+        const ToolkitHealthRect* thePlaced, int thePlacedCount,
+        int& theOffsetX, int& theOffsetY, ToolkitHealthRect& theResult)
+    {
+        int aWidth = thePreferredRect.mRight - thePreferredRect.mLeft;
+        int aHeight = thePreferredRect.mBottom - thePreferredRect.mTop;
+        if (aWidth <= 0 || aHeight <= 0)
+            return false;
+
+        const int aStepY = aHeight + 3;     // 一个标签的高度 + 间隙
+        const int aStepX = aWidth + 8;      // 一个标签的宽度 + 间隙
+        const int MAX_STEP_DOWN = 14;
+        const int MAX_STEP_UP = 10;
+        const int MAX_STEP_SIDE = 3;
+
+        for (int aStep = 0; aStep <= MAX_STEP_DOWN; aStep++)
+        {
+            if (ToolkitTryPlacePlantHealthRect(thePreferredRect.mLeft, thePreferredRect.mTop,
+                thePreferredRect.mRight, thePreferredRect.mBottom, 0, aStep * aStepY, thePlaced, thePlacedCount, theResult))
+            {
+                theOffsetX = 0;
+                theOffsetY = aStep * aStepY;
+                return true;
+            }
+        }
+
+        for (int aStep = 1; aStep <= MAX_STEP_UP; aStep++)
+        {
+            if (ToolkitTryPlacePlantHealthRect(thePreferredRect.mLeft, thePreferredRect.mTop,
+                thePreferredRect.mRight, thePreferredRect.mBottom, 0, -aStep * aStepY, thePlaced, thePlacedCount, theResult))
+            {
+                theOffsetX = 0;
+                theOffsetY = -aStep * aStepY;
+                return true;
+            }
+        }
+
+        for (int aSide = 1; aSide <= MAX_STEP_SIDE; aSide++)
+        {
+            for (int aSign = -1; aSign <= 1; aSign += 2)
+            {
+                for (int aStep = 0; aStep <= MAX_STEP_DOWN; aStep++)
+                {
+                    int aOffsetX = aSign * aSide * aStepX;
+                    int aOffsetY = aStep * aStepY;
+                    if (ToolkitTryPlacePlantHealthRect(thePreferredRect.mLeft, thePreferredRect.mTop,
+                        thePreferredRect.mRight, thePreferredRect.mBottom, aOffsetX, aOffsetY,
+                        thePlaced, thePlacedCount, theResult))
+                    {
+                        theOffsetX = aOffsetX;
+                        theOffsetY = aOffsetY;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
 }
 
 void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
@@ -8358,13 +8482,22 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
         int mCol;
     };
     const int MAX_HOVER_CELLS = 8;
+    // 2026-12-10 修复: 旧代码 aHoverPlants 只有 MAX_HOVER_CELLS(8) 个元素, 但循环条件只限制
+    // "不同格子数 < 8", 每棵符合条件(鼠标指到的)植物都会 aHoverPlantCount++ 写入数组.
+    // 同一格叠了 9 株及以上植物时, 第 9 株就会写越界, 覆盖同栈上的格子计数/指针, 表现为
+    // 鼠标一指过去游戏直接退出(栈破坏 / GS 安全检查, 不是普通崩溃). 这里按数组真实容量封顶.
+    const int MAX_HOVER_PLANTS = 64;
     ToolkitHoverCell aHoverCells[MAX_HOVER_CELLS];
     int aHoverCellCount = 0;
-    Plant* aHoverPlants[MAX_HOVER_CELLS];
+    Plant* aHoverPlants[MAX_HOVER_PLANTS];
     int aHoverPlantCount = 0;
     Plant* aHoverPlant = nullptr;
-    while (aHoverCellCount < MAX_HOVER_CELLS && theBoard->IteratePlants(aHoverPlant))
+    // 注意: 这里必须遍历完所有植物(不再按格子数提前 break), 否则叠在同一格时后面的植物和格子
+    // 都收集不到; 上限只作用在写入数组的两处.
+    while (theBoard->IteratePlants(aHoverPlant))
     {
+        if (aHoverPlant == nullptr)
+            break;
         if (aHoverPlant->mDead || aHoverPlant->mSquished || aHoverPlant->mPlantCol < 0)
             continue;
         if (!aHoverPlant->GetPlantRect().Contains(aMouseX, aMouseY))
@@ -8379,13 +8512,14 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
                 break;
             }
         }
-        aHoverPlants[aHoverPlantCount++] = aHoverPlant;
-        if (!aExists)
+        if (!aExists && aHoverCellCount < MAX_HOVER_CELLS)
         {
             aHoverCells[aHoverCellCount].mRow = aHoverPlant->mRow;
             aHoverCells[aHoverCellCount].mCol = aHoverPlant->mPlantCol;
             aHoverCellCount++;
         }
+        if (aHoverPlantCount < MAX_HOVER_PLANTS)
+            aHoverPlants[aHoverPlantCount++] = aHoverPlant;
     }
 
     const int aLawnTop = 104;       // 卡槽下沿, 再往上会盖住卡槽
@@ -8393,7 +8527,8 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
     const int aStepY = 26;          // 单行/两行血条+数字的总高度都 <= 26, 相邻两层不重叠
     const int aStepX = 54;          // 左右平移一步超过血条宽度
     const int MAX_LABELS = 512;
-    const int MAX_SLOTS = MAX_LABELS;
+    // 占位表同时存放僵尸标签和植物标签(植物最多 MAX_HOVER_PLANTS 个).
+    const int MAX_SLOTS = MAX_LABELS + MAX_HOVER_PLANTS;
 
     struct ToolkitHealthLabel
     {
@@ -8611,11 +8746,39 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
     }
 
     // 鼠标指着的植物: 血量数字/血条也画在这个最顶层 pass 里(跟随鼠标, 不会被僵尸或粒子盖住).
+    // 同一格叠了多株植物时, 每株的首选锚点可能重合(例如两株豌豆射手都是左上角), 这里用
+    // 和僵尸标签共用的 aPlaced 占位表逐株避让: 后来的标签自动往下/往上/左右错开,
+    // 保证同格多株的血条和数字都能看清, 而不是叠在一起.
     for (int i = 0; i < aHoverPlantCount; i++)
     {
         Plant* aPlant = aHoverPlants[i];
+        if (aPlant == nullptr)
+            continue;
+
+        int aLeft = 0;
+        int aTop = 0;
+        int aRight = 0;
+        int aBottom = 0;
+        if (!ToolkitGetPlantHealthLabelRect(aPlant, aLeft, aTop, aRight, aBottom))
+            continue;
+
+        ToolkitHealthRect aPreferredRect;
+        aPreferredRect.mLeft = aLeft;
+        aPreferredRect.mTop = aTop;
+        aPreferredRect.mRight = aRight;
+        aPreferredRect.mBottom = aBottom;
+
+        int aOffsetX = 0;
+        int aOffsetY = 0;
+        ToolkitHealthRect aFinalRect;
+        if (!ToolkitPlacePlantHealthRect(aPreferredRect, aPlaced, aPlacedCount, aOffsetX, aOffsetY, aFinalRect))
+            continue;   // 极端拥挤时放不下: 宁可不画这一株, 也不让标签重叠或画到板外
+
+        if (aPlacedCount < MAX_SLOTS)
+            aPlaced[aPlacedCount++] = aFinalRect;
+
         g->PushState();
-        g->Translate(aPlant->mX, aPlant->mY);
+        g->Translate(aPlant->mX + aOffsetX, aPlant->mY + aOffsetY);
         ToolkitDrawPlantHealth(aPlant, g);
         g->PopState();
     }
@@ -9580,6 +9743,13 @@ static bool IsNewPlantZombieType(ZombieType theType)
         theType == ZombieType::ZOMBIE_CABBAGEPULT_HEAD || theType == ZombieType::ZOMBIE_STARFRUIT_HEAD;
 }
 
+static bool IsZombiePultHeadType(ZombieType theType)
+{
+    return theType == ZombieType::ZOMBIE_CABBAGEPULT_HEAD ||
+        theType == ZombieType::ZOMBIE_KERNELPULT_HEAD ||
+        theType == ZombieType::ZOMBIE_MELONPULT_HEAD;
+}
+
 Reanimation* Zombie::AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieType theZombieType, float theReanimScale)
 {
     if (theBodyReanim == nullptr)
@@ -9610,6 +9780,7 @@ Reanimation* Zombie::AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieTyp
     case ZombieType::ZOMBIE_THREEPEATER_HEAD:
         aHeadType = ReanimationType::REANIM_THREEPEATER;
         aOffsetX = 52.0f;
+        aOffsetY = -14.0f;  // 茎底部再上提一点, 让植物的根/茎和僵尸脖子连上(默认 -5 会悬空)
         aScale = 0.85f;
         break;
     case ZombieType::ZOMBIE_KERNELPULT_HEAD:
@@ -9630,6 +9801,7 @@ Reanimation* Zombie::AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieTyp
         break;
     case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
         aHeadType = ReanimationType::REANIM_GLOOMSHROOM;
+        aOffsetY = -14.0f;  // 蘑菇底部上提, 盖住僵尸脖子断口(默认 -5 会露出缝隙)
         break;
     case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
         aHeadType = ReanimationType::REANIM_CABBAGEPULT;
@@ -9655,7 +9827,11 @@ Reanimation* Zombie::AttachPlantZombieHead(Reanimation* theBodyReanim, ZombieTyp
     if (aHeadReanim == nullptr)
         return nullptr;
     aHeadReanim->OverrideScale(theReanimScale, theReanimScale);
-    aHeadReanim->PlayReanim(aIdleTrack, ReanimLoopType::REANIM_LOOP, 0, 15.0f);
+    // 投手待机动画在原版用 reanim 自身 FPS(12.0f)播放; 通用 15.0f 会让篮子摆动偏快.
+    float aIdleRate = 15.0f;
+    if (IsZombiePultHeadType(theZombieType) && aHeadReanim->mDefinition != nullptr)
+        aIdleRate = aHeadReanim->mDefinition->mFPS;
+    aHeadReanim->PlayReanim(aIdleTrack, ReanimLoopType::REANIM_LOOP, 0, aIdleRate);
     if (theZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
     {
         // 与原版玉米投手待命状态一致: 篮子里只显示玉米粒, 不显示黄油.
@@ -9743,7 +9919,7 @@ static void MirrorFloatTrackValuesX(FloatParameterTrack& theTrack)
     theTrack.mNodes = aNewNodes;
 }
 
-static TodParticleDefinition* GetFumeCloudLeftDefinition()
+TodParticleDefinition* GetFumeCloudLeftDefinition()
 {
     if (gFumeCloudLeftDefinitionReady)
         return &gFumeCloudLeftDefinition;
@@ -9795,8 +9971,14 @@ void Zombie::UpdateZombiePlantHead()
             return;
         const char* aIdle = (mZombieType == ZombieType::ZOMBIE_SNOW_PEA_HEAD ||
             mZombieType == ZombieType::ZOMBIE_REPEATER_HEAD) ? "anim_head_idle" : "anim_idle";
+        // 投手(卷心菜/玉米/西瓜)的待机动画在原版按 reanim 定义 FPS(12.0f)播放,
+        // 见 Plant::UpdateShooting 的 PlayIdleAnim(aBodyReanim->mDefinition->mFPS);
+        // 这里不能和射手共用 15.0f, 否则篮子待机摆动明显偏快.
+        float aIdleRate = 15.0f;
+        if (IsZombiePultHeadType(mZombieType) && aHeadReanim->mDefinition != nullptr)
+            aIdleRate = aHeadReanim->mDefinition->mFPS;
         if (aHeadReanim->TrackExists(aIdle))
-            aHeadReanim->PlayReanim(aIdle, ReanimLoopType::REANIM_LOOP, 20, ChilledRate(15.0f));
+            aHeadReanim->PlayReanim(aIdle, ReanimLoopType::REANIM_LOOP, 20, ChilledRate(aIdleRate));
     };
 
     // 叶子保护伞僵尸: 不攻击; 每次挡完子弹后把伞合上(只播一次开伞/合伞)
@@ -9834,13 +10016,67 @@ void Zombie::UpdateZombiePlantHead()
         }
     }
 
-    auto SpawnStraight = [&](ProjectileType theType)
+    // 魅惑后改用植物侧子弹/投掷物(朝右打僵尸), 并沿用原版豌豆僵尸的魅惑配色; 未魅惑保持僵尸侧攻击不变.
+    auto ApplyCharmedProjectileColor = [&](Projectile* theProjectile)
     {
-        Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, theType);
-        if (aProjectile != nullptr)
+        if (theProjectile == nullptr)
+            return;
+        theProjectile->mOverrideColor = ZOMBIE_MINDCONTROLLED_COLOR;
+        theProjectile->mExtraAdditiveColor = theProjectile->mOverrideColor;
+        theProjectile->mEnableExtraAdditiveDraw = true;
+    };
+    // 投手投掷口: 用植物头自身的动画矩阵变换原版 Plant::Fire 的投掷点, 投掷口跟着头部动作走.
+    auto GetPultOrigin = [&](ProjectileType theType, float& theOutX, float& theOutY)
+    {
+        theOutX = aOriginX;
+        theOutY = aOriginY;
+        if (aHeadReanim == nullptr)
+            return;
+
+        float aPultX = 5.0f;      // 卷心菜投手
+        float aPultY = -12.0f;
+        if (mZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
         {
-            aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
-            aProjectile->mDamageRangeFlags = 0;
+            aPultX = 19.0f;
+            aPultY = -37.0f;
+            if (theType == ProjectileType::PROJECTILE_BUTTER ||
+                theType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER)
+            {
+                aPultX = 12.0f;
+                aPultY = -56.0f;
+            }
+        }
+        else if (mZombieType == ZombieType::ZOMBIE_MELONPULT_HEAD)
+        {
+            aPultX = 25.0f;
+            aPultY = -46.0f;
+        }
+
+        const SexyTransform2D& aHeadMatrix = aHeadReanim->mOverlayMatrix;
+        theOutX = mPosX + aHeadMatrix.m02 + aPultX * aHeadMatrix.m00 + aPultY * aHeadMatrix.m01;
+        theOutY = mPosY + aHeadMatrix.m12 + aPultX * aHeadMatrix.m10 + aPultY * aHeadMatrix.m11;
+    };
+    auto SpawnStraight = [&](ProjectileType theZombieType, ProjectileType thePlantType)
+    {
+        if (mMindControlled)
+        {
+            // 僵尸掉头朝右: 出弹口从左侧嘴巴换到右侧(原版豌豆僵尸用 90*mScaleZombie 做这个偏移).
+            float aCharmedOriginX = aOriginX + 90.0f * mScaleZombie;
+            Projectile* aProjectile = mBoard->AddProjectile(aCharmedOriginX, aOriginY, mRenderOrder, mRow, thePlantType);
+            if (aProjectile != nullptr)
+            {
+                aProjectile->mDamageRangeFlags = 1;  // DAMAGES_GROUND: 只打未魅惑僵尸
+                ApplyCharmedProjectileColor(aProjectile);
+            }
+        }
+        else
+        {
+            Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, theZombieType);
+            if (aProjectile != nullptr)
+            {
+                aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
+                aProjectile->mDamageRangeFlags = 0;
+            }
         }
         mApp->PlayFoley(FoleyType::FOLEY_THROW);
     };
@@ -9878,34 +10114,108 @@ void Zombie::UpdateZombiePlantHead()
         }
         return aHit;
     };
+    // 魅惑后改为对僵尸造成同类范围伤害(只打未魅惑僵尸, 不伤植物).
+    auto DamageFumeZombies = [&]() -> bool
+    {
+        bool aHit = false;
+        Zombie* aZombie = nullptr;
+        while (mBoard->IterateZombies(aZombie))
+        {
+            if (aZombie == this || aZombie->IsDeadOrDying() || !aZombie->EffectedByDamage(9U))
+                continue;
+            int aRowDiff = aZombie->mZombieType == ZombieType::ZOMBIE_BOSS ? 0 : (aZombie->mRow - mRow);
+            if (aRowDiff != 0)
+                continue;
+            float aZombieCenterX = aZombie->ZombieTargetLeadX(0.0f);
+            // 魅惑后朝右, 与未魅惑朝左的范围完全镜像
+            if (aZombieCenterX >= mPosX - 60.0f && aZombieCenterX <= mPosX + 340.0f)
+            {
+                aZombie->TakeDamage(20, 2U);  // 与原版大喷菇一致: 20 伤害, 穿过护盾
+                aHit = true;
+            }
+        }
+        return aHit;
+    };
+    // 2026-12-10: 未魅惑的大喷菇僵尸除了喷植物, 也要喷到左向范围内的魅惑僵尸.
+    // 129 = DAMAGES_GROUND | DAMAGES_ONLY_MINDCONTROLLED, 只对魅惑僵尸成立.
+    auto DamageFumeCharmedZombies = [&]() -> bool
+    {
+        bool aHit = false;
+        Zombie* aZombie = nullptr;
+        while (mBoard->IterateZombies(aZombie))
+        {
+            if (aZombie == this || !aZombie->mMindControlled || aZombie->IsDeadOrDying() ||
+                !aZombie->EffectedByDamage(129U))
+                continue;
+            if (aZombie->mRow != mRow)
+                continue;
+            float aZombieCenterX = aZombie->ZombieTargetLeadX(0.0f);
+            // 未魅惑朝左: 范围和 DamageFume() 的植物范围完全一致(mPosX-340 .. mPosX+60).
+            if (aZombieCenterX >= mPosX - 340.0f && aZombieCenterX <= mPosX + 60.0f)
+            {
+                aZombie->TakeDamage(20, 2U);  // 与原版大喷菇一致: 20 伤害, 穿过护盾
+                aHit = true;
+            }
+        }
+        return aHit;
+    };
+    auto DamageGloomZombies = [&]() -> bool
+    {
+        bool aHit = false;
+        Zombie* aZombie = nullptr;
+        while (mBoard->IterateZombies(aZombie))
+        {
+            if (aZombie == this || aZombie->IsDeadOrDying() || !aZombie->EffectedByDamage(9U))
+                continue;
+            int aRowDiff = aZombie->mZombieType == ZombieType::ZOMBIE_BOSS ? 0 : (aZombie->mRow - mRow);
+            if (aRowDiff < -1 || aRowDiff > 1)
+                continue;
+            if (fabsf(aZombie->ZombieTargetLeadX(0.0f) - (mPosX + 40.0f)) <= 120.0f)
+            {
+                aZombie->TakeDamage(20, 2U);  // 与原版忧郁蘑菇一致: 20 伤害, 穿过护盾
+                aHit = true;
+            }
+        }
+        return aHit;
+    };
 
     switch (mZombieType)
     {
     case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
         if (mPhaseCounter == 35) PlayShooting(35.0f);
-        if (mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA);
+        if (mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA, ProjectileType::PROJECTILE_SNOWPEA);
         if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
         break;
 
     case ZombieType::ZOMBIE_REPEATER_HEAD:
         if (mPhaseCounter == 60 || mPhaseCounter == 35) PlayShooting(45.0f);
-        if (mPhaseCounter == 26 || mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA);
+        if (mPhaseCounter == 26 || mPhaseCounter == 1) SpawnStraight(ProjectileType::PROJECTILE_ZOMBIE_PEA, ProjectileType::PROJECTILE_PEA);
         if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
         break;
 
     case ZombieType::ZOMBIE_THREEPEATER_HEAD:
         if (mPhaseCounter == 1)
         {
+            float aCharmedOriginX = aOriginX + (mMindControlled ? 90.0f * mScaleZombie : 0.0f);
+            ProjectileType aType = mMindControlled ? ProjectileType::PROJECTILE_PEA : ProjectileType::PROJECTILE_ZOMBIE_PEA;
             for (int aRow = mRow - 1; aRow <= mRow + 1; aRow++)
             {
                 if (!mBoard->RowCanHaveZombies(aRow))
                     continue;
                 float aRowOriginY = aOriginY + (aRow - mRow) * 100.0f;
-                Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aRowOriginY, mRenderOrder, aRow, ProjectileType::PROJECTILE_ZOMBIE_PEA);
+                Projectile* aProjectile = mBoard->AddProjectile(aCharmedOriginX, aRowOriginY, mRenderOrder, aRow, aType);
                 if (aProjectile != nullptr)
                 {
-                    aProjectile->mDamageRangeFlags = 0;
-                    aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
+                    if (mMindControlled)
+                    {
+                        aProjectile->mDamageRangeFlags = 1;
+                        ApplyCharmedProjectileColor(aProjectile);
+                    }
+                    else
+                    {
+                        aProjectile->mDamageRangeFlags = 0;
+                        aProjectile->mMotionType = ProjectileMotion::MOTION_BACKWARDS;
+                    }
                 }
             }
             mApp->PlayFoley(FoleyType::FOLEY_THROW);
@@ -9919,20 +10229,38 @@ void Zombie::UpdateZombiePlantHead()
         {
             const float aAngleX = cos(DEG_TO_RAD(30.0f)) * 3.33f;
             const float aAngleY = sin(DEG_TO_RAD(30.0f)) * 3.33f;
+            float aCharmedOriginX = aOriginX + (mMindControlled ? 90.0f * mScaleZombie : 0.0f);
+            // 2026-12-10 方向规则(和原版杨桃左右镜像一致, 不能改错):
+            //   未魅惑(朝左) = 左上、左下、上、下、右
+            //   魅惑  (朝右) = 右上、右下、上、下、左
+            // 即"直线那一发永远朝身后, 两条斜线朝身前".
+            float aFacingX = mMindControlled ? 1.0f : -1.0f;
+            ProjectileType aType = mMindControlled ? ProjectileType::PROJECTILE_STAR : ProjectileType::PROJECTILE_ZOMBIE_STAR;
             for (int i = 0; i < 5; i++)
             {
-                Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, ProjectileType::PROJECTILE_ZOMBIE_STAR);
+                Projectile* aProjectile = mBoard->AddProjectile(aCharmedOriginX, aOriginY, mRenderOrder, mRow, aType);
                 if (aProjectile == nullptr)
                     continue;
-                aProjectile->mDamageRangeFlags = 0;
+                if (mMindControlled)
+                {
+                    aProjectile->mDamageRangeFlags = 1;
+                    ApplyCharmedProjectileColor(aProjectile);
+                }
+                else
+                {
+                    aProjectile->mDamageRangeFlags = 0;
+                }
+                // 不论是否魅惑, 僵尸星标都从植物头发出, 必须校正 shadow 差,
+                // 否则 Projectile::CheckForCollision 的 >90 规则会让星标全程不参与碰撞.
+                aProjectile->mShadowY = aProjectile->mPosY + 57.0f;
                 aProjectile->mMotionType = ProjectileMotion::MOTION_STAR;
                 switch (i)
                 {
-                case 0: aProjectile->mVelX = -3.33f;   aProjectile->mVelY = 0.0f;     break;  // 正前方（向左打植物）
-                case 1: aProjectile->mVelX = 0.0f;     aProjectile->mVelY = 3.33f;    break;
-                case 2: aProjectile->mVelX = 0.0f;     aProjectile->mVelY = -3.33f;   break;
-                case 3: aProjectile->mVelX = -aAngleX; aProjectile->mVelY = aAngleY;  break;
-                case 4: aProjectile->mVelX = -aAngleX; aProjectile->mVelY = -aAngleY; break;
+                case 0: aProjectile->mVelX = -3.33f * aFacingX;     aProjectile->mVelY = 0.0f;     break;  // 身后直线
+                case 1: aProjectile->mVelX = 0.0f;                  aProjectile->mVelY = 3.33f;    break;  // 下
+                case 2: aProjectile->mVelX = 0.0f;                  aProjectile->mVelY = -3.33f;   break;  // 上
+                case 3: aProjectile->mVelX = aAngleX * aFacingX;    aProjectile->mVelY = aAngleY;  break;  // 身前下斜
+                case 4: aProjectile->mVelX = aAngleX * aFacingX;    aProjectile->mVelY = -aAngleY; break;  // 身前上斜
                 }
             }
             mApp->PlayFoley(FoleyType::FOLEY_THROW);
@@ -9944,9 +10272,111 @@ void Zombie::UpdateZombiePlantHead()
     case ZombieType::ZOMBIE_KERNELPULT_HEAD:
     case ZombieType::ZOMBIE_MELONPULT_HEAD:
     {
-        if (mPhaseCounter == 36) PlayShooting(35.0f);
+        // 与 Plant::UpdateShooting 一致：投掷动作完整播完才回待机，不能发射后立即收篮/收手。
+        if (aHeadReanim != nullptr &&
+            aHeadReanim->IsAnimPlaying("anim_shooting") && aHeadReanim->mLoopCount > 0)
+        {
+            PlayIdle();
+        }
+        if (mPhaseCounter == 36)
+        {
+            // 原版三种投手 (Plant::FindTargetAndFire 的 body-anim 分支) 都在 body 上播放
+            // "anim_shooting", 速率统一 35.0f; 卷心菜/玉米/西瓜的差别只在 mShootingCounter
+            // (32/30/36), 动画速率本身没有区别, 所以三种都保持 35.0f.
+            // 待机使用定义 FPS，射击播放完毕再切待机；寒冰由 ChilledRate 同步减速。
+            PlayShooting(35.0f);
+        }
         if (mPhaseCounter == 1)
         {
+            if (mMindControlled)
+            {
+                // 魅惑后改用植物侧投掷物朝右打僵尸; 玉米黄油仍保持 1/4 概率.
+                ProjectileType aType = ProjectileType::PROJECTILE_CABBAGE;
+                if (mZombieType == ZombieType::ZOMBIE_KERNELPULT_HEAD)
+                    aType = Rand(4) == 0 ? ProjectileType::PROJECTILE_BUTTER : ProjectileType::PROJECTILE_KERNEL;
+                else if (mZombieType == ZombieType::ZOMBIE_MELONPULT_HEAD)
+                    aType = ProjectileType::PROJECTILE_MELON;
+
+                float aLobOriginX;
+                float aLobOriginY;
+                GetPultOrigin(aType, aLobOriginX, aLobOriginY);
+
+                // 找本行最近的非魅惑僵尸(按 50 帧后的预判位置瞄准); 方向随目标, 不再限定只打身前.
+                Zombie* aTargetZombie = nullptr;
+                float aBestDistance = 99999.0f;
+                Zombie* aZombie = nullptr;
+                while (mBoard->IterateZombies(aZombie))
+                {
+                    if (aZombie == this || aZombie->mMindControlled || !aZombie->mHasHead || aZombie->IsDeadOrDying())
+                        continue;
+                    if (aZombie->mRow != mRow || !aZombie->EffectedByDamage(1U))
+                        continue;
+                    float aDistance = fabsf(aZombie->ZombieTargetLeadX(0.0f) - mPosX);
+                    if (aDistance < aBestDistance)
+                    {
+                        aBestDistance = aDistance;
+                        aTargetZombie = aZombie;
+                    }
+                }
+
+                float aTargetX;
+                float aTargetY;
+                if (aTargetZombie != nullptr)
+                {
+                    Rect aZombieRect = aTargetZombie->GetZombieRect();
+                    aTargetX = aTargetZombie->ZombieTargetLeadX(50.0f);
+                    aTargetY = (float)aZombieRect.mY;
+                }
+                else
+                {
+                    // 没有目标时向前固定 320px + 随机偏移(-40..40) 空投, 和未魅惑的空投对称.
+                    float aThrowDistance = 320.0f + (float)RandRangeInt(-40, 40);
+                    aTargetX = mPosX + aThrowDistance;
+                    int aTargetGridX = mBoard->PixelToGridXKeepOnBoard((int)aTargetX, 0);
+                    aTargetY = (float)mBoard->GridToPixelY(aTargetGridX, mRow) + 67.0f;
+                }
+
+                // 完全沿用原版 Plant::Fire() 的投手重力参数; 水平方向由目标决定.
+                // 原版投手的水平落点是 ZombieTargetLeadX(50)-30，左右投掷均使用这个点。
+                float aDirectionX = aTargetX >= aLobOriginX ? 1.0f : -1.0f;
+                float aRangeX = aDirectionX > 0.0f ? aTargetX - aLobOriginX - 30.0f : aLobOriginX - aTargetX + 30.0f;
+                float aRangeY = aTargetY - aLobOriginY;
+                if (aRangeX < 40.0f)
+                    aRangeX = 40.0f;
+                Projectile* aProjectile = mBoard->AddProjectile(aLobOriginX, aLobOriginY, mRenderOrder, mRow, aType);
+                if (aProjectile != nullptr)
+                {
+                    aProjectile->mProjectileAge = 0;
+                    aProjectile->mDamageRangeFlags = 1;  // DAMAGES_GROUND: 只打未魅惑僵尸
+                    aProjectile->mMotionType = ProjectileMotion::MOTION_LOBBED;
+                    aProjectile->mVelX = aDirectionX * aRangeX / 120.0f;
+                    aProjectile->mVelY = 0.0f;
+                    aProjectile->mVelZ = aRangeY / 120.0f - 7.0f;
+                    aProjectile->mAccZ = 0.115f;
+                    ApplyCharmedProjectileColor(aProjectile);
+                }
+                mApp->PlayFoley(FoleyType::FOLEY_THROW);
+            }
+            else
+            {
+            // 优先锁定本行最近的魅惑僵尸; 没有魅惑目标时才按原最左植物/空投规则.
+            Zombie* aTargetMindControlled = nullptr;
+            float aBestMindDistance = 99999.0f;
+            Zombie* aMindCandidate = nullptr;
+            while (mBoard->IterateZombies(aMindCandidate))
+            {
+                if (aMindCandidate == this || !aMindCandidate->mMindControlled || !aMindCandidate->mHasHead ||
+                    aMindCandidate->IsDeadOrDying() || aMindCandidate->mRow != mRow ||
+                    !aMindCandidate->EffectedByDamage(129U))
+                    continue;
+                float aDistance = mPosX - aMindCandidate->ZombieTargetLeadX(0.0f);
+                if (aDistance >= 0.0f && aDistance < aBestMindDistance)
+                {
+                    aBestMindDistance = aDistance;
+                    aTargetMindControlled = aMindCandidate;
+                }
+            }
+
             // 与原版投手一致: 优先打最靠左(离脑子最近)的植物, 跳过地刺/地刺王
             Plant* aTargetPlant = nullptr;
             float aBestX = 99999.0f;
@@ -10003,7 +10433,14 @@ void Zombie::UpdateZombiePlantHead()
             float aTargetX;
             float aTargetY;
             float aShadowY;
-            if (aTargetPlant != nullptr)
+            if (aTargetMindControlled != nullptr)
+            {
+                Rect aZombieRect = aTargetMindControlled->GetZombieRect();
+                aTargetX = aTargetMindControlled->ZombieTargetLeadX(50.0f);
+                aTargetY = (float)aZombieRect.mY;
+                aShadowY = aTargetMindControlled->mPosY + 97.0f;
+            }
+            else if (aTargetPlant != nullptr)
             {
                 Rect aPlantRect = aTargetPlant->GetPlantRect();
                 aTargetX = aTargetPlant->mX + 40.0f;
@@ -10012,9 +10449,11 @@ void Zombie::UpdateZombiePlantHead()
             }
             else
             {
-                aTargetX = mPosX - 320.0f;
-                if (aTargetX < 60.0f)
-                    aTargetX = 60.0f;  // 子弹顶边 targetX-30 仍需留在草坪内
+                // 前方没有可投植物时不再索敌脑子: 朝僵尸前方固定 320px + 随机偏移(-40..40) 空投.
+                // 用 RandRangeInt 而不是固定值, 避免每发都落在同一个点上.
+                float aThrowDistance = 320.0f + (float)RandRangeInt(-40, 40);
+                aTargetX = mPosX - aThrowDistance;
+                // 即使目标已经超出地图左缘也保留完整相对距离, 不缩短、不夹到固定点.
                 int aTargetGridX = mBoard->PixelToGridXKeepOnBoard((int)aTargetX, 0);
                 // 无植物时目标就是本行地面线, 不能用格顶, 否则碎裂粒子会悬空约一格.
                 aTargetY = (float)mBoard->GridToPixelY(aTargetGridX, mRow) + 67.0f;
@@ -10032,6 +10471,15 @@ void Zombie::UpdateZombiePlantHead()
             Projectile* aProjectile = mBoard->AddProjectile(aLobOriginX, aLobOriginY, mRenderOrder, mRow, aType);
             if (aProjectile != nullptr)
             {
+                // 目标ID协议: 发射时把选定的植物 PlantID 借用现成的 mTargetZombieID 保存,
+                // Projectile.cpp 的落地碰撞只认这个ID, 防止下降途中误打第二列植物.
+                // 无目标时写 ZOMBIEID_NULL(投掷物纯空投, 不伤害任何植物).
+                aProjectile->mTargetZombieID = aTargetMindControlled != nullptr
+                    ? (ZombieID)mBoard->mZombies.DataArrayGetID(aTargetMindControlled)
+                    : (aTargetPlant != nullptr
+                    ? (ZombieID)mBoard->mPlants.DataArrayGetID(aTargetPlant)
+                    : ZombieID::ZOMBIEID_NULL);
+                aProjectile->mHitTorchwoodGridX = aTargetMindControlled != nullptr ? 1 : -1;
                 aProjectile->mProjectileAge = 0;
                 aProjectile->mCobTargetX = aTargetX;
                 aProjectile->mCobTargetRow = mRow;
@@ -10053,9 +10501,10 @@ void Zombie::UpdateZombiePlantHead()
                     aProjectile->mMotionType = ProjectileMotion::MOTION_LOBBED;
                 }
             }
-            mApp->PlayFoley(FoleyType::FOLEY_THROW);
+                mApp->PlayFoley(FoleyType::FOLEY_THROW);
+            }
         }
-        if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 300; }
+        if (mPhaseCounter == 0) { mPhaseCounter = 300; }
         break;
     }
 
@@ -10063,28 +10512,63 @@ void Zombie::UpdateZombiePlantHead()
         if (mPhaseCounter == 50) PlayShooting(35.0f);
         if (mPhaseCounter == 35)
         {
-            // 从僵尸嘴部(朝左)喷出: 用一份 X 方向取反的 FumeCloud 定义, 云雾朝左飘向植物
-            float aFx = aOriginX;
+            // 未魅惑: 从左侧嘴部(朝左)喷出, 用一份 X 方向取反的 FumeCloud 定义.
+            // 魅惑后: 出烟口换到右侧, 用原版朝右的 FumeCloud, 云雾朝右飘向僵尸.
+            float aFx = aOriginX + (mMindControlled ? 90.0f * mScaleZombie : 0.0f);
             float aFy = aOriginY + 16.0f;
             int aRenderOrder = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0);
-            TodParticleDefinition* aFumeDef = GetFumeCloudLeftDefinition();
-            TodParticleSystem* aFume = nullptr;
-            if (aFumeDef != nullptr && gEffectSystem != nullptr && gEffectSystem->mParticleHolder != nullptr)
-                aFume = gEffectSystem->mParticleHolder->AllocParticleSystemFromDef(aFx, aFy, aRenderOrder, aFumeDef, ParticleEffect::PARTICLE_FUMECLOUD);
-            if (aFume == nullptr)
+            if (mMindControlled)
+            {
                 mApp->AddTodParticle(aFx, aFy, aRenderOrder, ParticleEffect::PARTICLE_FUMECLOUD);
+            }
+            else
+            {
+                TodParticleDefinition* aFumeDef = GetFumeCloudLeftDefinition();
+                TodParticleSystem* aFume = nullptr;
+                if (aFumeDef != nullptr && gEffectSystem != nullptr && gEffectSystem->mParticleHolder != nullptr)
+                    aFume = gEffectSystem->mParticleHolder->AllocParticleSystemFromDef(aFx, aFy, aRenderOrder, aFumeDef, ParticleEffect::PARTICLE_FUMECLOUD);
+                if (aFume == nullptr)
+                    mApp->AddTodParticle(aFx, aFy, aRenderOrder, ParticleEffect::PARTICLE_FUMECLOUD);
+            }
         }
-        if (mPhaseCounter == 1 && DamageFume()) mApp->PlayFoley(FoleyType::FOLEY_FUME);
+        if (mPhaseCounter == 1)
+        {
+            // 2026-12-10: 未魅惑时除伤害植物外, 同时伤害左向范围内的魅惑僵尸(不影响魅惑后打普通僵尸的逻辑).
+            bool aHit;
+            if (mMindControlled)
+            {
+                aHit = DamageFumeZombies();
+            }
+            else
+            {
+                bool aHitPlants = DamageFume();
+                bool aHitCharmedZombies = DamageFumeCharmedZombies();
+                aHit = aHitPlants || aHitCharmedZombies;
+            }
+            if (aHit) mApp->PlayFoley(FoleyType::FOLEY_FUME);
+        }
         if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 150; }
         break;
 
     case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
         // 初始 mPhaseCounter=200, 首次更新时已经自减到 199, 所以这里用 199 触发射击动画
-        if (mPhaseCounter == 199) PlayShooting(14.0f);
+        if (mPhaseCounter == 199)
+        {
+            PlayShooting(14.0f);
+            // 原版忧郁蘑菇的 Fire 本身没有 Foley(Plant::Fire 的 SEED_GLOOMSHROOM 分支),
+            // 这里补一个每轮一次的原版喷吐音效, 让四段云雾有出发声.
+            mApp->PlayFoley(FoleyType::FOLEY_FUME);
+        }
         if (mPhaseCounter == 136 || mPhaseCounter == 108 || mPhaseCounter == 80 || mPhaseCounter == 52)
             mApp->AddTodParticle(mPosX + 40.0f, mPosY + 40.0f, Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0), ParticleEffect::PARTICLE_GLOOMCLOUD);
         if (mPhaseCounter == 126 || mPhaseCounter == 98 || mPhaseCounter == 70 || mPhaseCounter == 42)
-            DamageGloom();
+        {
+            // 魅惑后同一范围改为伤害僵尸(不伤植物); GloomCloud 本身是四周扩散的, 无需镜像.
+            if (mMindControlled)
+                DamageGloomZombies();
+            else
+                DamageGloom();
+        }
         if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 200; }
         break;
 
@@ -11239,6 +11723,15 @@ void Zombie::DropHelm(unsigned int theDamageFlags)
     if (mHelmType == HelmType::HELMTYPE_NONE)
         return;
 
+    // 2026-12-10: 保护伞僵尸的路障只是"隐形护甲"(用于和原版路障一致的血量显示/减伤顺序),
+    // 破甲时不能真的飞出一个路障贴图, 也不再恢复僵尸头发, 保持只有植物头.
+    if (mZombieType == ZombieType::ZOMBIE_UMBRELLA_HEAD)
+    {
+        ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
+        mHelmType = HelmType::HELMTYPE_NONE;
+        return;
+    }
+
     ZombieDrawPosition aDrawPos;
     GetDrawPos(aDrawPos);
     float aPosX = mPosX + aDrawPos.mImageOffsetX + aDrawPos.mHeadX + 14.0f;
@@ -11793,8 +12286,9 @@ bool Zombie::CanBeChilled()
         mZombiePhase == ZombiePhase::PHASE_DANCER_RISING)
         return false;
 
-    if (mMindControlled)
-        return false;
+    // 2026-12-10: 魅惑僵尸不再一律免疫寒冰. 原版这里对 mMindControlled 直接返回 false,
+    // 会连寒冰豌豆的减速和黄油(ApplyButter -> CanBeFrozen -> CanBeChilled)一起挡掉;
+    // 按用户要求允许被魅惑的僵尸被 chill/frozen, 上面的其它免疫条件(冰车/雪橇/死亡/钻地等)保持不变.
 
     return
         mZombieType != ZombieType::ZOMBIE_BOSS ||
