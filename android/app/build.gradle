@@ -23,8 +23,8 @@ android {
         minSdk 24
         targetSdk 37
         // -PappVersionCode=... -PappVersionName=... to override.
-        versionCode project.hasProperty('appVersionCode') ? project.appVersionCode.toInteger() : 1459
-        versionName project.hasProperty('appVersionName') ? project.appVersionName : '1.54'
+        versionCode project.hasProperty('appVersionCode') ? project.appVersionCode.toInteger() : 1460
+        versionName project.hasProperty('appVersionName') ? project.appVersionName : '2.0'
 
         ndk {
             abiFilters(*abiList)

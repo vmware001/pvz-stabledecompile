@@ -148,6 +148,10 @@ class Zombie;
 class Reanimation;
 class TodParticleSystem;
 
+// 叶子保护伞共用的开伞/收伞动画控制：收伞中再次受击时，从当前进度反向回放到完全撑开。
+bool UmbrellaReanimStartOrReverse(Reanimation* theReanim);
+void UmbrellaReanimUpdateReverse(Reanimation* theReanim);
+
 class Plant : public GameObject
 {
 public:

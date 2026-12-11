@@ -22,6 +22,10 @@ public:
 };
 extern ProjectileDefinition gProjectileDefinition[NUM_PROJECTILES];  //0x69F1C0
 
+class Projectile;
+// 火炬可转化的豌豆(植物豌豆/寒冰豌豆, 或魅惑僵尸发射的豌豆).
+bool IsTorchwoodConvertiblePea(Projectile* theProjectile);
+
 class Projectile : public GameObject
 {
 public:
@@ -54,6 +58,7 @@ public:
     int                     mLastPortalX;           //+0x8C
     bool                    mHasImpactAnimation;
     bool                    mIsPlayingImpactAnimation;
+    bool                    mIsCharmedProjectile;
     int                     mAnimOffset;
     Sexy::Color             mOverrideColor;
     Sexy::Color             mExtraAdditiveColor;

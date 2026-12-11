@@ -61,6 +61,28 @@ static bool IsZombieStraightPlantProjectile(ProjectileType theType)
 		theType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
 }
 
+static bool IsPlantZombieStarProjectile(const Projectile* theProjectile)
+{
+	return theProjectile != nullptr &&
+		theProjectile->mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&
+		(theProjectile->mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR ||
+			(theProjectile->mProjectileType == ProjectileType::PROJECTILE_STAR && theProjectile->mIsCharmedProjectile));
+}
+
+// 魅惑僵尸发射的豌豆(含沿用植物侧类型的豌豆)经过火炬时都要燃烧成火球.
+bool IsTorchwoodConvertiblePea(Projectile* theProjectile)
+{
+	if (theProjectile == nullptr)
+		return false;
+	if (theProjectile->mProjectileType == ProjectileType::PROJECTILE_PEA ||
+		theProjectile->mProjectileType == ProjectileType::PROJECTILE_SNOWPEA)
+		return true;
+	if (!theProjectile->mIsCharmedProjectile)
+		return false;
+	return theProjectile->mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA ||
+		theProjectile->mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA;
+}
+
 static bool IsZombieLobbedProjectile(ProjectileType theType)
 {
 	return theType == ProjectileType::PROJECTILE_ZOMBIE_CABBAGE ||
@@ -192,14 +214,10 @@ static bool TryBlockPlantLobbedProjectile(Projectile* theProjectile)
 	if (aUmbrella == nullptr)
 		return false;
 
-	// 一次开合: 同一轮撑伞期间不重复开伞(用僵尸的 mPhaseCounter 做冷却)
+	// 每次阻挡都检查动画；收伞中受击会从当前进度反向回放到完全撑开。
 	Reanimation* aHeadReanim = theProjectile->mApp->ReanimationTryToGet(aUmbrella->mSpecialHeadReanimID);
-	if (aHeadReanim != nullptr && aUmbrella->mPhaseCounter <= 0)
-	{
-		if (aHeadReanim->TrackExists("anim_block"))
-			aHeadReanim->PlayReanim("anim_block", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 22.0f);
-		aUmbrella->mPhaseCounter = 60;
-	}
+	UmbrellaReanimStartOrReverse(aHeadReanim);
+	aUmbrella->mPhaseCounter = 60;
 
 	theProjectile->mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
 	int aRenderPosition = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1);
@@ -277,6 +295,7 @@ void Projectile::ProjectileInitialize(int theX, int theY, int theRenderOrder, in
 	mOverrideColor = Color::White;
 	mExtraAdditiveColor = Color::Black;
 	mEnableExtraAdditiveDraw = false;
+	mIsCharmedProjectile = false;
 	mFilterEffect = FilterEffect::FILTER_EFFECT_NONE;
 	memset(mPiercedZombies, 0, sizeof(mPiercedZombies));
 	mNumPierced = 0;
@@ -425,13 +444,32 @@ void Projectile::ProjectileInitialize(int theX, int theY, int theRenderOrder, in
 Plant* Projectile::FindCollisionTargetPlant()
 {
 	Rect aProjectileRect = GetProjectileRect();
+	bool aIsPlantZombieStarProjectile = IsPlantZombieStarProjectile(this);
+	bool aIsStarProjectile = mProjectileType == ProjectileType::PROJECTILE_STAR ||
+		mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
+	if (aIsPlantZombieStarProjectile)
+	{
+		// UpdateNormalMotion 在 CheckForCollision 之后才同步 mX/mY；星标跨行时必须使用本帧位置，
+		// 否则 mRow 已切换而碰撞矩形仍停在上一帧，会在行边界漏判/误判。
+		aProjectileRect.mX = (int)mPosX;
+		aProjectileRect.mY = (int)(mPosY + mPosZ);
+	}
 
 	Plant* aPlant = nullptr;
 	while (mBoard->IteratePlants(aPlant))
 	{
-		if (aPlant->mBurnedCounter != -1 || (aPlant->mRow != mRow &&
-			((mProjectileType != ProjectileType::PROJECTILE_STAR && mProjectileType != ProjectileType::PROJECTILE_ZOMBIE_STAR) ||
-				abs(aPlant->mRow - mRow) > 1)))
+		if (aPlant->mBurnedCounter != -1)
+			continue;
+
+		if (aIsPlantZombieStarProjectile)
+		{
+			// GetRectOverlap 只计算 X 轴重叠，Y 轴完全依靠行号过滤。
+			// 僵尸杨桃的 mRow 已按星标中心逐帧更新，因此只能命中当前这一行；
+			// 不能像植物杨桃打僵尸那样放宽到相邻行，否则斜线/直线都会伤害列表末尾的其他行植物。
+			if (aPlant->mRow != mRow)
+				continue;
+		}
+		else if (aPlant->mRow != mRow && (!aIsStarProjectile || abs(aPlant->mRow - mRow) > 1))
 			continue;
 
 		if (IsZombieStraightPlantProjectile(mProjectileType))
@@ -492,7 +530,7 @@ bool Projectile::PeaAboutToHitTorchwood()
 	if (mMotionType != ProjectileMotion::MOTION_STRAIGHT)
 		return false;
 
-	if (mProjectileType != ProjectileType::PROJECTILE_PEA && mProjectileType != ProjectileType::PROJECTILE_SNOWPEA)
+	if (!IsTorchwoodConvertiblePea(this))
 		return false;
 
 	Plant* aPlant = nullptr;
@@ -532,13 +570,23 @@ Zombie* Projectile::FindCollisionTarget()
 	Rect aProjectileRect = GetProjectileRect();
 	Zombie* aBestZombie = nullptr;
 	int aMinX = 0;
+	bool aTracksPlantZombieOwner = IsPlantZombieStarProjectile(this);
+	Zombie* aProjectileOwner = aTracksPlantZombieOwner
+		? mBoard->ZombieTryToGet(mTargetZombieID)
+		: nullptr;
 
 	Zombie* aZombie = nullptr;
 	while (mBoard->IterateZombies(aZombie))
 	{
 		bool isEffected = aZombie->EffectedByDamage((unsigned int)mDamageRangeFlags);
 
-		if (IsZombieStraightPlantProjectile(mProjectileType) && aZombie->mMindControlled) {
+		if (aProjectileOwner != nullptr)
+		{
+			if (aZombie == aProjectileOwner || aZombie->mMindControlled == aProjectileOwner->mMindControlled)
+				continue;
+			isEffected = aZombie->EffectedByDamage(aProjectileOwner->mMindControlled ? 1U : 129U);
+		}
+		else if (IsZombieStraightPlantProjectile(mProjectileType) && aZombie->mMindControlled) {
 			isEffected = aZombie->EffectedByDamage(129);
 		}
 
@@ -561,11 +609,13 @@ Zombie* Projectile::FindCollisionTarget()
 		}
 #endif
 
-		if ((aZombie->mZombieType == ZombieType::ZOMBIE_BOSS || aZombie->mRow == mRow ||
-			((mProjectileType == ProjectileType::PROJECTILE_STAR || mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR) &&
-				abs(aZombie->mRow - mRow) <= 1)) && isEffected)
+		bool aIsStarProjectile = mProjectileType == ProjectileType::PROJECTILE_STAR ||
+			mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
+		bool aRowMatches = aZombie->mRow == mRow ||
+			(aIsStarProjectile && !aTracksPlantZombieOwner && abs(aZombie->mRow - mRow) <= 1);
+		if ((aZombie->mZombieType == ZombieType::ZOMBIE_BOSS || aRowMatches) && isEffected)
 		{
-			if (IsZombieStraightPlantProjectile(mProjectileType) && !aZombie->mMindControlled)
+			if (aProjectileOwner == nullptr && IsZombieStraightPlantProjectile(mProjectileType) && !aZombie->mMindControlled)
 			{
 				continue;
 			}
@@ -1096,6 +1146,7 @@ void Projectile::UpdateLobMotion()
 		{
 			if (aUmbrellaPlant->mState == PlantState::STATE_UMBRELLA_REFLECTING)
 			{
+				aUmbrellaPlant->DoSpecial();  // 收伞中再次受击时也要立即反向回放，不改变原阻挡结果
 				mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
 				int aRenderPosition = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1);
 				mApp->AddTodParticle(mPosX + 20.0f, mPosY + 20.0f, aRenderPosition, ParticleEffect::PARTICLE_UMBRELLA_REFLECT);
@@ -1213,7 +1264,15 @@ void Projectile::UpdateNormalMotion()
 
 		if (mVelY != 0.0f)
 		{
-			mRow = mBoard->PixelToGridYKeepOnBoard(mPosX, mPosY);
+			if (IsPlantZombieStarProjectile(this))
+			{
+				// 僵尸头部出弹点比植物杨桃的 mY+25 高约41px。
+				// mShadowY=mPosY+57 在发射时设定并随子弹同步移动，shadow+4 即等效于植物杨桃的碰撞中心；
+				// 只校正行相位，不移动可见子弹，避免上下/左右上斜与下斜的命中窗口不对称。
+				mRow = mBoard->PixelToGridYKeepOnBoard(mPosX + mWidth / 2.0f, mShadowY + 4.0f);
+			}
+			else
+				mRow = mBoard->PixelToGridYKeepOnBoard(mPosX, mPosY);
 		}
 	}
 	else if (mMotionType == ProjectileMotion::MOTION_BEE)
@@ -1677,12 +1736,8 @@ void Projectile::UpdateZombieLobbedProjectile()
 		if (aCharmedUmbrella != nullptr)
 		{
 			Reanimation* aHeadReanim = mApp->ReanimationTryToGet(aCharmedUmbrella->mSpecialHeadReanimID);
-			if (aHeadReanim != nullptr && aCharmedUmbrella->mPhaseCounter <= 0)
-			{
-				if (aHeadReanim->TrackExists("anim_block"))
-					aHeadReanim->PlayReanim("anim_block", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 22.0f);
-				aCharmedUmbrella->mPhaseCounter = 60;
-			}
+			UmbrellaReanimStartOrReverse(aHeadReanim);
+			aCharmedUmbrella->mPhaseCounter = 60;
 			mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
 			AddDeflectedLobbedSplat(mApp, mPosX + 20.0f, mPosY + mPosZ + 20.0f,
 				Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1), mProjectileType);
@@ -1701,12 +1756,8 @@ void Projectile::UpdateZombieLobbedProjectile()
 			AddDeflectedLobbedSplat(mApp, mPosX + 20.0f, mPosY + mPosZ + 20.0f,
 				Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1), mProjectileType);
 			SpawnDeflectedLobbedProjectile(this);
-			if (aUmbrellaPlant->mState != PlantState::STATE_UMBRELLA_REFLECTING &&
-				aUmbrellaPlant->mState != PlantState::STATE_UMBRELLA_TRIGGERED)
-			{
-				mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
-				aUmbrellaPlant->DoSpecial();
-			}
+			mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
+			aUmbrellaPlant->DoSpecial();
 			Die();
 			return;
 		}
@@ -1832,12 +1883,8 @@ void Projectile::UpdateZombieLobbedProjectile()
 		if (aUmbrella != nullptr)
 		{
 			Reanimation* aHeadReanim = mApp->ReanimationTryToGet(aUmbrella->mSpecialHeadReanimID);
-			if (aHeadReanim != nullptr && aUmbrella->mPhaseCounter <= 0)
-			{
-				if (aHeadReanim->TrackExists("anim_block"))
-					aHeadReanim->PlayReanim("anim_block", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 22.0f);
-				aUmbrella->mPhaseCounter = 60;
-			}
+			UmbrellaReanimStartOrReverse(aHeadReanim);
+			aUmbrella->mPhaseCounter = 60;
 			mApp->PlayFoley(FoleyType::FOLEY_UMBRELLA);
 			AddDeflectedLobbedSplat(mApp, mPosX + 20.0f, mPosY + mPosZ + 20.0f,
 				Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1), mProjectileType);
@@ -1847,6 +1894,23 @@ void Projectile::UpdateZombieLobbedProjectile()
 		}
 
 		theTarget->TakeDamage(GetProjectileDef().mDamage, GetDamageFlags(theTarget));
+		if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_MELON)
+		{
+			// 与魅惑西瓜对普通僵尸群的溅射镜像：未魅惑西瓜命中魅惑目标时，
+			// 邻近三行、水平85px内的其它魅惑僵尸也受26点溅射伤害。
+			Zombie* aSplashZombie = nullptr;
+			while (mBoard->IterateZombies(aSplashZombie))
+			{
+				if (aSplashZombie == theTarget || !aSplashZombie->mMindControlled ||
+					aSplashZombie->IsDeadOrDying() || !aSplashZombie->EffectedByDamage(129U))
+					continue;
+				if (abs(aSplashZombie->mRow - theTarget->mRow) <= 1 &&
+					fabsf(aSplashZombie->ZombieTargetLeadX(0.0f) - theTarget->ZombieTargetLeadX(0.0f)) <= 85.0f)
+				{
+					aSplashZombie->TakeDamage(GetProjectileDef().mDamage / 3, GetDamageFlags(aSplashZombie));
+				}
+			}
+		}
 		if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_BUTTER)
 			theTarget->ApplyButter();
 		ParticleEffect aEffect = ParticleEffect::PARTICLE_CABBAGE_SPLAT;

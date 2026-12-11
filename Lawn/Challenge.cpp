@@ -6363,6 +6363,21 @@ void Challenge::IZombieInitLevel()
 		TOD_ASSERT();
 	}
 
+	// 2026-12-10 用户要求: 植物僵尸模式(94)场上所有磁力菇/吸金磁替换为魅惑菇.
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+	{
+		Plant* aMagnetPlant = nullptr;
+		while (mBoard->IteratePlants(aMagnetPlant))
+		{
+			if (aMagnetPlant->mDead ||
+				(aMagnetPlant->mSeedType != SEED_MAGNETSHROOM && aMagnetPlant->mSeedType != SEED_GOLD_MAGNET))
+				continue;
+			aMagnetPlant->RemoveEffects();
+			aMagnetPlant->PlantInitialize(aMagnetPlant->mPlantCol, aMagnetPlant->mRow, SEED_HYPNOSHROOM, SEED_NONE);
+			IZombieSetupPlant(aMagnetPlant);
+		}
+	}
+
 	mBoard->mBonusLawnMowersRemaining = 0;
 }
 

@@ -18,6 +18,7 @@
 #include "../Sexy.TodLib/TodParticle.h"
 #include "Widget/AchievementsScreen.h"
 #include "../Sexy.TodLib/EffectSystem.h"
+#include "../SexyAppFramework/SDL3Font.h"
 
 #include <set>
 #include "../Sexy.TodLib/Definition.h"
@@ -994,7 +995,12 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         break;
     case ZombieType::ZOMBIE_MELONPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
+        // 与路障/保护伞僵尸相同：本体270 + 隐形路障护甲370，显示28颗豌豆。
+        mBodyHealth = mBodyMaxHealth = 270;
+        mHelmType = HelmType::HELMTYPE_TRAFFIC_CONE;
+        mHelmHealth = mHelmMaxHealth = 370;
+        AttachHelmet();
+        ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
@@ -2733,6 +2739,7 @@ void Zombie::UpdateZombiePeaHead()
                 aProjectile->mOverrideColor = ZOMBIE_MINDCONTROLLED_COLOR;
                 aProjectile->mExtraAdditiveColor = aProjectile->mOverrideColor;
                 aProjectile->mEnableExtraAdditiveDraw = true;
+                aProjectile->mIsCharmedProjectile = true;
             }
             else if (mChilledCounter > 0 || mIceTrapCounter > 0) {
                 aProjectile->mOverrideColor = Color(75, 75, 255);
@@ -2823,6 +2830,18 @@ void Zombie::UpdateZombieJalapenoHead()
         }
         else
         {
+            // 未魅惑辣椒除了烧植物，也要烧掉同一行的魅惑僵尸；与 BurnRow 对普通僵尸的处理一致。
+            Zombie* aCharmedZombie = nullptr;
+            while (mBoard->IterateZombies(aCharmedZombie))
+            {
+                if ((aCharmedZombie->mZombieType == ZombieType::ZOMBIE_BOSS || aCharmedZombie->mRow == mRow) &&
+                    aCharmedZombie->EffectedByDamage(255U))  // 与 BurnRow 的127一致，再加 ONLY_MINDCONTROLLED，包含飞行单位
+                {
+                    aCharmedZombie->RemoveColdEffects();
+                    aCharmedZombie->ApplyBurn();
+                }
+            }
+
             Plant* aPlant = nullptr;
             while (mBoard->IteratePlants(aPlant))
             {
@@ -2873,16 +2892,10 @@ void Zombie::UpdateZombieGatlingHead()
         {
             aOriginX += 90.0f * mScaleZombie;
             Projectile* aProjectile = mBoard->AddProjectile(aOriginX, aOriginY, mRenderOrder, mRow, ProjectileType::PROJECTILE_PEA);
-            if (mMindControlled) {
-                aProjectile->mOverrideColor = ZOMBIE_MINDCONTROLLED_COLOR;
-                aProjectile->mExtraAdditiveColor = aProjectile->mOverrideColor;
-                aProjectile->mEnableExtraAdditiveDraw = true;
-    }
-            else if (mChilledCounter > 0 || mIceTrapCounter > 0) {
-                aProjectile->mOverrideColor = Color(75, 75, 255);
-                aProjectile->mExtraAdditiveColor = aProjectile->mOverrideColor;
-                aProjectile->mEnableExtraAdditiveDraw = true;
-            }
+            aProjectile->mOverrideColor = ZOMBIE_MINDCONTROLLED_COLOR;
+            aProjectile->mExtraAdditiveColor = aProjectile->mOverrideColor;
+            aProjectile->mEnableExtraAdditiveDraw = true;
+            aProjectile->mIsCharmedProjectile = true;
             aProjectile->mDamageRangeFlags = 1;
         }
         else
@@ -7948,7 +7961,51 @@ namespace
         if (theZombie->mZombieType == ZombieType::ZOMBIE_DANCER && theZombie->mSummonCounter > 0)
             aStatusText += StrFormat(_S("  SUM %.1fs"), theZombie->mSummonCounter / 100.0f);
 
+        if (theZombie->mZombieType == ZombieType::ZOMBIE_JALAPENO_HEAD && theZombie->mPhaseCounter > 0)
+            aStatusText += StrFormat(_S("  EXP %.1fs"), theZombie->mPhaseCounter / 100.0f);
+
         return aStatusText;
+    }
+
+    // 血量文字字体: 系统 Arial(SDL3_ttf). 首次使用时创建, 不改变 Board 内存布局/存档偏移.
+    // 打开失败(缺字体/Android stub)时回退到游戏内置字体, 行为与原版一致.
+    SDL3Font* gToolkitHealthFont = nullptr;
+
+    Font* ToolkitGetHealthFont()
+    {
+        if (gToolkitHealthFont == nullptr)
+        {
+            SDL3Font* aFont = new SDL3Font("C:\\Windows\\Fonts\\arial.ttf", 10, true);
+            if (aFont->mFont == nullptr)
+            {
+                delete aFont;
+                return Sexy::FONT_BRIANNETOD12;
+            }
+            aFont->SetActive(true);
+            gToolkitHealthFont = aFont;
+        }
+        return gToolkitHealthFont;
+    }
+
+    // SDL3Font 直接画到 renderer, 不认 Graphics 的平移; 内置 ImageFont 由 TodDrawString 处理平移.
+    void ToolkitDrawHealthText(Graphics* g, const SexyString& theText,
+        int thePosX, int thePosY, DrawStringJustification theJustification, const Color& theColor)
+    {
+        Font* aFont = ToolkitGetHealthFont();
+        if (dynamic_cast<SDL3Font*>(aFont) == nullptr)
+        {
+            TodDrawString(g, theText, thePosX, thePosY, aFont, theColor, theJustification);
+            return;
+        }
+
+        int aWidth = aFont->StringWidth(theText);
+        float aDrawX = (float)thePosX;
+        if (theJustification == DrawStringJustification::DS_ALIGN_CENTER)
+            aDrawX -= aWidth / 2.0f;
+        else if (theJustification == DrawStringJustification::DS_ALIGN_RIGHT)
+            aDrawX -= aWidth;
+        aFont->DrawString(g, (int)(aDrawX + g->mTransX), (int)(thePosY + g->mTransY),
+            theText, theColor, Rect(0, 0, BOARD_WIDTH + 400, BOARD_HEIGHT + 400));
     }
 
     void ToolkitGetZombieHealthDisplayText(Zombie* theZombie, bool& theDead, bool& theShieldRow, SexyString& theText)
@@ -8015,15 +8072,15 @@ namespace
         return Color(255, 75, 75);
     }
 
-    // 白字黑描边 (上下左右各偏移 1px 画黑字, 最后画白字).
-    void ToolkitDrawOutlinedText(Graphics* g, const SexyString& theText, int thePosX, int thePosY, DrawStringJustification theJustification)
+    // 白字黑描边；系统 Arial 通过 SDL3_ttf 纹理绘制并补偿 Graphics 平移。
+    void ToolkitDrawOutlinedText(Graphics* g, const SexyString& theText,
+        int thePosX, int thePosY, DrawStringJustification theJustification)
     {
-        Font* aFont = Sexy::FONT_BRIANNETOD12;
-        TodDrawString(g, theText, thePosX - 1, thePosY, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX + 1, thePosY, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY - 1, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY + 1, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY, aFont, Color::White, theJustification);
+        ToolkitDrawHealthText(g, theText, thePosX - 1, thePosY, theJustification, Color::Black);
+        ToolkitDrawHealthText(g, theText, thePosX + 1, thePosY, theJustification, Color::Black);
+        ToolkitDrawHealthText(g, theText, thePosX, thePosY - 1, theJustification, Color::Black);
+        ToolkitDrawHealthText(g, theText, thePosX, thePosY + 1, theJustification, Color::Black);
+        ToolkitDrawHealthText(g, theText, thePosX, thePosY, theJustification, Color::White);
     }
 
     // 50x5 血条: 暗红底 + 阶段色填充 + 黑色边框.
@@ -8096,8 +8153,8 @@ namespace
         {
             ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
             // TodDrawString 的 Y 是基线, 字形画在 Y 上方; 让数字紧贴血条(间隙约 2px).
-            Font* aFont = Sexy::FONT_BRIANNETOD12;
-            int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 3;
+            Font* aFont = ToolkitGetHealthFont();
+            int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 2;
             SexyString aHealthText = StrFormat(_S("%d"), ToolkitHealthToPeas(aBodyRowHealth));
             aHealthText += ToolkitGetZombieStatusText(theZombie);
             ToolkitDrawOutlinedText(g, aHealthText, thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
@@ -8110,8 +8167,8 @@ namespace
 
         ToolkitDrawHealthBar(g, thePosX, thePosY, aBodyRowPercent, aBodyRowColor);
         ToolkitDrawHealthBar(g, thePosX, thePosY - 6, aShieldPercent, aShieldColor);
-        Font* aFont = Sexy::FONT_BRIANNETOD12;
-        int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 10;
+        Font* aFont = ToolkitGetHealthFont();
+        int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 9;
         SexyString aHealthText = StrFormat(_S("%d/%d"), ToolkitHealthToPeas(aBodyRowHealth), ToolkitHealthToPeas(aShieldHealth));
         aHealthText += ToolkitGetZombieStatusText(theZombie);
         ToolkitDrawOutlinedText(g, aHealthText,
@@ -8126,10 +8183,22 @@ namespace
         g->FillRect(thePosX, thePosY, 50, 5);
         g->SetColor(Color::Black);
         g->DrawRect(thePosX, thePosY, 50, 5);
-        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        Font* aFont = ToolkitGetHealthFont();
         int aTextY = theTextBelow ? thePosY + 6 + aFont->GetAscent() : thePosY - 3;
         ToolkitDrawOutlinedText(g, _S("0"), thePosX + 25, aTextY, DrawStringJustification::DS_ALIGN_CENTER);
     }
+}
+
+// 植物血量(Plant.cpp)复用同一套字体/描边绘制, 保持植物与僵尸标签风格一致.
+Font* ToolkitGetZombieHealthFont()
+{
+    return ToolkitGetHealthFont();
+}
+
+void ToolkitDrawZombieHealthString(Graphics* g, const SexyString& theText, int thePosX, int thePosY,
+    DrawStringJustification theJustification, const Color& theColor)
+{
+    ToolkitDrawHealthText(g, theText, thePosX, thePosY, theJustification, theColor);
 }
 
 //0x52E2E0
@@ -8546,7 +8615,7 @@ void ToolkitDrawAllZombieHealth(Graphics* g, Board* theBoard)
     ToolkitHealthLabel aLabels[MAX_LABELS];
     int aLabelCount = 0;
 
-    Font* aFont = Sexy::FONT_BRIANNETOD12;
+    Font* aFont = ToolkitGetHealthFont();
     int aFontAscent = aFont->GetAscent();
     int aFontHeight = aFont->GetHeight();
 
@@ -9984,6 +10053,7 @@ void Zombie::UpdateZombiePlantHead()
     // 叶子保护伞僵尸: 不攻击; 每次挡完子弹后把伞合上(只播一次开伞/合伞)
     if (mZombieType == ZombieType::ZOMBIE_UMBRELLA_HEAD)
     {
+        UmbrellaReanimUpdateReverse(aHeadReanim);
         if (aHeadReanim != nullptr && aHeadReanim->IsAnimPlaying("anim_block") && aHeadReanim->mLoopCount > 0)
             PlayIdle();
         return;
@@ -10024,6 +10094,7 @@ void Zombie::UpdateZombiePlantHead()
         theProjectile->mOverrideColor = ZOMBIE_MINDCONTROLLED_COLOR;
         theProjectile->mExtraAdditiveColor = theProjectile->mOverrideColor;
         theProjectile->mEnableExtraAdditiveDraw = true;
+        theProjectile->mIsCharmedProjectile = true;
     };
     // 投手投掷口: 用植物头自身的动画矩阵变换原版 Plant::Fire 的投掷点, 投掷口跟着头部动作走.
     auto GetPultOrigin = [&](ProjectileType theType, float& theOutX, float& theOutY)
@@ -10118,6 +10189,8 @@ void Zombie::UpdateZombiePlantHead()
     auto DamageFumeZombies = [&]() -> bool
     {
         bool aHit = false;
+        // 未魅惑射程 [p-340,p+60] 关于身体中心 p+60 镜像为 [p+60,p+460]。
+        float aFumeCenterX = mPosX + 120.0f;
         Zombie* aZombie = nullptr;
         while (mBoard->IterateZombies(aZombie))
         {
@@ -10128,7 +10201,7 @@ void Zombie::UpdateZombiePlantHead()
                 continue;
             float aZombieCenterX = aZombie->ZombieTargetLeadX(0.0f);
             // 魅惑后朝右, 与未魅惑朝左的范围完全镜像
-            if (aZombieCenterX >= mPosX - 60.0f && aZombieCenterX <= mPosX + 340.0f)
+            if (aZombieCenterX >= aFumeCenterX - 60.0f && aZombieCenterX <= aFumeCenterX + 340.0f)
             {
                 aZombie->TakeDamage(20, 2U);  // 与原版大喷菇一致: 20 伤害, 穿过护盾
                 aHit = true;
@@ -10162,6 +10235,8 @@ void Zombie::UpdateZombiePlantHead()
     auto DamageGloomZombies = [&]() -> bool
     {
         bool aHit = false;
+        // 圆心40关于身体中心p+60镜像为80；+90只是枪口镜像，不能用作范围圆心。
+        float aGloomCenterX = mPosX + 80.0f;
         Zombie* aZombie = nullptr;
         while (mBoard->IterateZombies(aZombie))
         {
@@ -10170,9 +10245,30 @@ void Zombie::UpdateZombiePlantHead()
             int aRowDiff = aZombie->mZombieType == ZombieType::ZOMBIE_BOSS ? 0 : (aZombie->mRow - mRow);
             if (aRowDiff < -1 || aRowDiff > 1)
                 continue;
-            if (fabsf(aZombie->ZombieTargetLeadX(0.0f) - (mPosX + 40.0f)) <= 120.0f)
+            if (fabsf(aZombie->ZombieTargetLeadX(0.0f) - aGloomCenterX) <= 120.0f)
             {
                 aZombie->TakeDamage(20, 2U);  // 与原版忧郁蘑菇一致: 20 伤害, 穿过护盾
+                aHit = true;
+            }
+        }
+        return aHit;
+    };
+    // 未魅惑忧郁菇也要伤害范围内的魅惑僵尸；与植物共用未魅惑圆心和三行范围。
+    auto DamageGloomCharmedZombies = [&]() -> bool
+    {
+        bool aHit = false;
+        Zombie* aZombie = nullptr;
+        while (mBoard->IterateZombies(aZombie))
+        {
+            if (aZombie == this || !aZombie->mMindControlled || aZombie->IsDeadOrDying() ||
+                !aZombie->EffectedByDamage(129U))
+                continue;
+            int aRowDiff = aZombie->mZombieType == ZombieType::ZOMBIE_BOSS ? 0 : (aZombie->mRow - mRow);
+            if (aRowDiff < -1 || aRowDiff > 1)
+                continue;
+            if (fabsf(aZombie->ZombieTargetLeadX(0.0f) - (mPosX + 40.0f)) <= 120.0f)
+            {
+                aZombie->TakeDamage(20, 2U);
                 aHit = true;
             }
         }
@@ -10241,6 +10337,7 @@ void Zombie::UpdateZombiePlantHead()
                 Projectile* aProjectile = mBoard->AddProjectile(aCharmedOriginX, aOriginY, mRenderOrder, mRow, aType);
                 if (aProjectile == nullptr)
                     continue;
+                aProjectile->mTargetZombieID = mBoard->ZombieGetID(this);
                 if (mMindControlled)
                 {
                     aProjectile->mDamageRangeFlags = 1;
@@ -10301,7 +10398,9 @@ void Zombie::UpdateZombiePlantHead()
                 float aLobOriginY;
                 GetPultOrigin(aType, aLobOriginX, aLobOriginY);
 
-                // 找本行最近的非魅惑僵尸(按 50 帧后的预判位置瞄准); 方向随目标, 不再限定只打身前.
+                // 魅惑后朝右，只锁定投掷口右前方的非魅惑僵尸(按 50 帧后的预判位置瞄准)。
+                // 至少预留 70px：原版落点偏移为 30px，最小水平射程为 40px；
+                // 贴身目标的预判位置若在投掷口左侧，就不能选它来触发向后投掷或过冲打空。
                 Zombie* aTargetZombie = nullptr;
                 float aBestDistance = 99999.0f;
                 Zombie* aZombie = nullptr;
@@ -10311,8 +10410,8 @@ void Zombie::UpdateZombiePlantHead()
                         continue;
                     if (aZombie->mRow != mRow || !aZombie->EffectedByDamage(1U))
                         continue;
-                    float aDistance = fabsf(aZombie->ZombieTargetLeadX(0.0f) - mPosX);
-                    if (aDistance < aBestDistance)
+                    float aDistance = aZombie->ZombieTargetLeadX(50.0f) - aLobOriginX;
+                    if (aDistance >= 70.0f && aDistance < aBestDistance)
                     {
                         aBestDistance = aDistance;
                         aTargetZombie = aZombie;
@@ -10336,10 +10435,10 @@ void Zombie::UpdateZombiePlantHead()
                     aTargetY = (float)mBoard->GridToPixelY(aTargetGridX, mRow) + 67.0f;
                 }
 
-                // 完全沿用原版 Plant::Fire() 的投手重力参数; 水平方向由目标决定.
-                // 原版投手的水平落点是 ZombieTargetLeadX(50)-30，左右投掷均使用这个点。
-                float aDirectionX = aTargetX >= aLobOriginX ? 1.0f : -1.0f;
-                float aRangeX = aDirectionX > 0.0f ? aTargetX - aLobOriginX - 30.0f : aLobOriginX - aTargetX + 30.0f;
+                // 完全沿用原版 Plant::Fire() 的投手重力参数，但魅惑后始终向右投掷。
+                // 即使贴身目标的 50 帧预判落点移动到投掷口左侧，也不能因此转身向后。
+                float aDirectionX = 1.0f;
+                float aRangeX = aTargetX - aLobOriginX - 30.0f;
                 float aRangeY = aTargetY - aLobOriginY;
                 if (aRangeX < 40.0f)
                     aRangeX = 40.0f;
@@ -10555,19 +10654,28 @@ void Zombie::UpdateZombiePlantHead()
         if (mPhaseCounter == 199)
         {
             PlayShooting(14.0f);
-            // 原版忧郁蘑菇的 Fire 本身没有 Foley(Plant::Fire 的 SEED_GLOOMSHROOM 分支),
-            // 这里补一个每轮一次的原版喷吐音效, 让四段云雾有出发声.
-            mApp->PlayFoley(FoleyType::FOLEY_FUME);
         }
         if (mPhaseCounter == 136 || mPhaseCounter == 108 || mPhaseCounter == 80 || mPhaseCounter == 52)
-            mApp->AddTodParticle(mPosX + 40.0f, mPosY + 40.0f, Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0), ParticleEffect::PARTICLE_GLOOMCLOUD);
+        {
+            // 烟雾和伤害共用圆心：未魅惑40，按身体中心p+60镜像后为80。
+            float aGloomCenterX = mPosX + (mMindControlled ? 80.0f : 40.0f);
+            mApp->AddTodParticle(aGloomCenterX, mPosY + 40.0f, Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_PARTICLE, mRow, 0), ParticleEffect::PARTICLE_GLOOMCLOUD);
+        }
         if (mPhaseCounter == 126 || mPhaseCounter == 98 || mPhaseCounter == 70 || mPhaseCounter == 42)
         {
             // 魅惑后同一范围改为伤害僵尸(不伤植物); GloomCloud 本身是四周扩散的, 无需镜像.
             if (mMindControlled)
-                DamageGloomZombies();
+            {
+                if (DamageGloomZombies())
+                    mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
+            }
             else
-                DamageGloom();
+            {
+                bool aHitPlants = DamageGloom();
+                bool aHitCharmedZombies = DamageGloomCharmedZombies();
+                if (aHitPlants || aHitCharmedZombies)
+                    mApp->PlayFoley(FoleyType::FOLEY_SPLAT);  // 命中植物或魅惑僵尸都播放普通受击音效
+            }
         }
         if (mPhaseCounter == 0) { PlayIdle(); mPhaseCounter = 200; }
         break;
@@ -11723,9 +11831,9 @@ void Zombie::DropHelm(unsigned int theDamageFlags)
     if (mHelmType == HelmType::HELMTYPE_NONE)
         return;
 
-    // 2026-12-10: 保护伞僵尸的路障只是"隐形护甲"(用于和原版路障一致的血量显示/减伤顺序),
+    // 2026-12-10: 保护伞/西瓜投手僵尸的路障只是"隐形护甲"(用于和原版路障一致的血量显示/减伤顺序),
     // 破甲时不能真的飞出一个路障贴图, 也不再恢复僵尸头发, 保持只有植物头.
-    if (mZombieType == ZombieType::ZOMBIE_UMBRELLA_HEAD)
+    if (mZombieType == ZombieType::ZOMBIE_UMBRELLA_HEAD || mZombieType == ZombieType::ZOMBIE_MELONPULT_HEAD)
     {
         ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
         mHelmType = HelmType::HELMTYPE_NONE;

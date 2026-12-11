@@ -1902,24 +1902,37 @@ void Board::InitLevel()
 	{
 		TOD_ASSERT(mSeedBank->mNumPackets == 16);
 		// 16 张独立植物僵尸卡(10 新 + 原版 6), 不再复用植物 SeedType.
-		const SeedType aPlantZombiePackets[16] = {
+		SeedType aPlantZombiePackets[16] = {
 			SeedType::SEED_ZOMBIE_PEA_HEAD,         // 50  豌豆射手僵尸
 			SeedType::SEED_ZOMBIE_SQUASH_HEAD,      // 50  窝瓜僵尸
 			SeedType::SEED_ZOMBIE_FUMESHROOM_HEAD,  // 75  大喷菇僵尸(新)
 			SeedType::SEED_ZOMBIE_GATLING_HEAD,     // 100 机枪豌豆僵尸
-			SeedType::SEED_ZOMBIE_CABBAGEPULT_HEAD, // 100 卷心菜投手僵尸(新)
-			SeedType::SEED_ZOMBIE_KERNELPULT_HEAD,  // 100 玉米投手僵尸(新)
-			SeedType::SEED_ZOMBIE_UMBRELLA_HEAD,    // 100 叶子保护伞僵尸(新)
+			SeedType::SEED_ZOMBIE_CABBAGEPULT_HEAD, // 75  卷心菜投手僵尸(新)
+			SeedType::SEED_ZOMBIE_KERNELPULT_HEAD,  // 75  玉米投手僵尸(新)
+			SeedType::SEED_ZOMBIE_UMBRELLA_HEAD,    // 125 叶子保护伞僵尸(新)
 			SeedType::SEED_ZOMBIE_STARFRUIT_HEAD,   // 125 杨桃僵尸(新)
-			SeedType::SEED_ZOMBIE_JALAPENO_HEAD,    // 125 火爆辣椒僵尸
-			SeedType::SEED_ZOMBIE_GLOOMSHROOM_HEAD, // 150 忧郁蘑菇僵尸(新)
-			SeedType::SEED_ZOMBIE_WALLNUT_HEAD,     // 150 坚果墙僵尸
-			SeedType::SEED_ZOMBIE_SNOW_PEA_HEAD,    // 175 寒冰射手僵尸(新)
+			SeedType::SEED_ZOMBIE_JALAPENO_HEAD,    // 175 火爆辣椒僵尸
+			SeedType::SEED_ZOMBIE_GLOOMSHROOM_HEAD, // 200 忧郁蘑菇僵尸(新)
+			SeedType::SEED_ZOMBIE_WALLNUT_HEAD,     // 125 坚果墙僵尸
+			SeedType::SEED_ZOMBIE_SNOW_PEA_HEAD,    // 75  寒冰射手僵尸(新)
 			SeedType::SEED_ZOMBIE_TALLNUT_HEAD,     // 200 高坚果僵尸
-			SeedType::SEED_ZOMBIE_REPEATER_HEAD,    // 200 双发射手僵尸(新)
-			SeedType::SEED_ZOMBIE_MELONPULT_HEAD,   // 300 西瓜投手僵尸(新)
-			SeedType::SEED_ZOMBIE_THREEPEATER_HEAD, // 325 三线射手僵尸(新)
+			SeedType::SEED_ZOMBIE_REPEATER_HEAD,    // 75  双发射手僵尸(新)
+			SeedType::SEED_ZOMBIE_MELONPULT_HEAD,   // 150 西瓜投手僵尸(新)
+			SeedType::SEED_ZOMBIE_THREEPEATER_HEAD, // 100 三线射手僵尸(新)
 		};
+		// 按当前模式实际价格稳定升序，同价保持上面的原始卡槽顺序。
+		for (int i = 1; i < 16; i++)
+		{
+			SeedType aKey = aPlantZombiePackets[i];
+			int aKeyCost = Plant::GetCost(aKey);
+			int j = i - 1;
+			while (j >= 0 && Plant::GetCost(aPlantZombiePackets[j]) > aKeyCost)
+			{
+				aPlantZombiePackets[j + 1] = aPlantZombiePackets[j];
+				j--;
+			}
+			aPlantZombiePackets[j + 1] = aKey;
+		}
 		for (int i = 0; i < 16; i++)
 			mSeedBank->mSeedPackets[i].SetPacketType(aPlantZombiePackets[i]);
 	}

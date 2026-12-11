@@ -28,6 +28,11 @@
 #include "../Sexy.TodLib/TodCommon.h"
 #include "../Resources.h"
 
+// 血量标签共用字体/描边(定义在 Zombie.cpp), 使用系统 Arial 并保持与僵尸标签一致.
+extern Font* ToolkitGetZombieHealthFont();
+extern void ToolkitDrawZombieHealthString(Graphics* g, const SexyString& theText, int thePosX, int thePosY,
+    DrawStringJustification theJustification, const Color& theColor);
+
 PlantDefinition gPlantDefs[SeedType::NUM_SEED_TYPES] = {  //0x69F2B0
     { SeedType::SEED_PEASHOOTER,        nullptr, ReanimationType::REANIM_PEASHOOTER,    0,  100,    750,    PlantSubClass::SUBCLASS_SHOOTER,    150,    _S("PEASHOOTER") },
     { SeedType::SEED_SUNFLOWER,         nullptr, ReanimationType::REANIM_SUNFLOWER,     1,  50,     750,    PlantSubClass::SUBCLASS_NORMAL,     2500,   _S("SUNFLOWER") },
@@ -134,7 +139,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_JALAPENO_HEAD] = 175;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_GLOOMSHROOM_HEAD] = 200;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_WALLNUT_HEAD] = 125;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SNOW_PEA_HEAD] = 100;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_SNOW_PEA_HEAD] = 75;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_TALLNUT_HEAD] = 200;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_REPEATER_HEAD] = 75;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_MELONPULT_HEAD] = 150;
@@ -1873,8 +1878,7 @@ void Plant::UpdateTorchwood()
     Projectile* aProjectile = nullptr;
     while (mBoard->IterateProjectiles(aProjectile))
     {
-        if ((aProjectile->mRow == mRow) && 
-            (aProjectile->mProjectileType == ProjectileType::PROJECTILE_PEA || aProjectile->mProjectileType == ProjectileType::PROJECTILE_SNOWPEA))
+        if ((aProjectile->mRow == mRow) && IsTorchwoodConvertiblePea(aProjectile))
         {
             Rect aProjectileRect = aProjectile->GetProjectileRect();
             if (GetRectOverlap(aAttackRect, aProjectileRect) >= 10)
@@ -1886,14 +1890,16 @@ void Plant::UpdateTorchwood()
                         aProjectile->mFilterEffect = aBodyReanim->mFilterEffect;
                     }
                 }
-                if (aProjectile->mProjectileType == ProjectileType::PROJECTILE_PEA)
+                if (aProjectile->mProjectileType == ProjectileType::PROJECTILE_PEA ||
+                    aProjectile->mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_PEA)
                 {
                     aProjectile->ConvertToFireball(mPlantCol);
                     if (aProjectile->mMotionType == ProjectileMotion::MOTION_BACKWARDS) {
                         aProjectile->mRenderOrder = Board::MakeRenderOrder(RENDER_LAYER_PLANT, mRow, RENDER_LAYER_PLANT * 5 - 0 + 800);
                     }
                 }
-                else if (aProjectile->mProjectileType == ProjectileType::PROJECTILE_SNOWPEA)
+                else if (aProjectile->mProjectileType == ProjectileType::PROJECTILE_SNOWPEA ||
+                    aProjectile->mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA)
                 {
                     aProjectile->ConvertToPea(mPlantCol);
                 }
@@ -2187,8 +2193,46 @@ void Plant::UpdateCoffeeBean()
 }
 
 //0x460FA0
+bool UmbrellaReanimStartOrReverse(Reanimation* theReanim)
+{
+    if (theReanim == nullptr || !theReanim->TrackExists("anim_block"))
+        return false;
+
+    if (!theReanim->IsAnimPlaying("anim_block"))
+    {
+        theReanim->PlayReanim("anim_block", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, 22.0f);
+        return true;
+    }
+
+    // Umbrellaleaf anim_block 共13帧(19..31)：22..26完全撑开，27..31收伞。
+    // 保留当前 mAnimTime，负速率从当前收伞姿势倒放；不能用 PlayReanim，因为它会重置进度。
+    int aLastFrame = max(1, theReanim->mFrameCount - 1);
+    float aClosingStart = (theReanim->mFrameCount - 5) / (float)aLastFrame;
+    if (theReanim->mAnimRate > 0.0f && theReanim->mAnimTime >= aClosingStart)
+    {
+        theReanim->mAnimRate = -22.0f;
+        theReanim->mLoopCount = 0;
+        return true;
+    }
+    return false;
+}
+
+void UmbrellaReanimUpdateReverse(Reanimation* theReanim)
+{
+    if (theReanim == nullptr || !theReanim->IsAnimPlaying("anim_block") || theReanim->mAnimRate >= 0.0f)
+        return;
+    int aLastFrame = max(1, theReanim->mFrameCount - 1);
+    float aFullyOpenTime = 3.0f / aLastFrame;
+    if (theReanim->mAnimTime <= aFullyOpenTime)
+    {
+        theReanim->mAnimRate = 22.0f;
+        theReanim->mLoopCount = 0;
+    }
+}
+
 void Plant::UpdateUmbrella()
 {
+    UmbrellaReanimUpdateReverse(mApp->ReanimationTryToGet(mBodyReanimID));
     if (mState == PlantState::STATE_UMBRELLA_TRIGGERED)
     {
         if (mStateCountdown == 0)
@@ -4928,6 +4972,13 @@ void Plant::DrawShadow(Sexy::Graphics* g, float theOffsetX, float theOffsetY)
 // ============================================================================
 namespace
 {
+    // 紧凑、清晰的系统 Arial 字体由 Board 持有，随板生命周期销毁。
+    Font* ToolkitPlantHealthFont(Plant* thePlant)
+    {
+        (void)thePlant;
+        return ToolkitGetZombieHealthFont();
+    }
+
     float ToolkitPlantHealthPercent(int theHealth, int theMaxHealth)
     {
         if (theMaxHealth <= 0)
@@ -4954,12 +5005,11 @@ namespace
     // 白字黑描边 (上下左右各偏移 1px 画黑字, 最后画白字).
     void ToolkitPlantDrawOutlinedText(Graphics* g, const SexyString& theText, int thePosX, int thePosY, DrawStringJustification theJustification)
     {
-        Font* aFont = Sexy::FONT_BRIANNETOD12;
-        TodDrawString(g, theText, thePosX - 1, thePosY, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX + 1, thePosY, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY - 1, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY + 1, aFont, Color::Black, theJustification);
-        TodDrawString(g, theText, thePosX, thePosY, aFont, Color::White, theJustification);
+        ToolkitDrawZombieHealthString(g, theText, thePosX - 1, thePosY, theJustification, Color::Black);
+        ToolkitDrawZombieHealthString(g, theText, thePosX + 1, thePosY, theJustification, Color::Black);
+        ToolkitDrawZombieHealthString(g, theText, thePosX, thePosY - 1, theJustification, Color::Black);
+        ToolkitDrawZombieHealthString(g, theText, thePosX, thePosY + 1, theJustification, Color::Black);
+        ToolkitDrawZombieHealthString(g, theText, thePosX, thePosY, theJustification, Color::White);
     }
 
     // 40x4 小血条: 暗底 + 阶段色填充 + 黑色边框.
@@ -5041,7 +5091,7 @@ namespace
         theLabel.mTextX = 2;
         theLabel.mTextY = 1;
         theLabel.mBarX = 2;
-        theLabel.mBarY = 19;
+        theLabel.mBarY = 14;
         theLabel.mRightAligned = false;
 
         if (thePlant->mSeedType == SeedType::SEED_PUMPKINSHELL)
@@ -5050,29 +5100,31 @@ namespace
             theLabel.mTextX = 78;
             theLabel.mTextY = 1;
             theLabel.mBarX = 78 - 40;
-            theLabel.mBarY = 25;
+            theLabel.mBarY = 20;
             theLabel.mRightAligned = true;
         }
         else if (thePlant->mSeedType == SeedType::SEED_FLOWERPOT)
         {
             // 花盆(屋顶, 可与主体同格): 格子左下
             theLabel.mTextX = 2;
-            theLabel.mTextY = 58;
+            theLabel.mTextY = 54;
             theLabel.mBarX = 2;
-            theLabel.mBarY = 76;
+            theLabel.mBarY = 68;
         }
         else if (thePlant->mSeedType == SeedType::SEED_LILYPAD)
         {
             // 睡莲(水池, 可与主体同格): 格子右下
             theLabel.mTextX = 78;
-            theLabel.mTextY = 58;
+            theLabel.mTextY = 54;
             theLabel.mBarX = 78 - 40;
-            theLabel.mBarY = 76;
+            theLabel.mBarY = 68;
             theLabel.mRightAligned = true;
         }
 
         // 包围盒: 文字 + 血条 + 黑描边. TodDrawString 的 Y 是基线, 字形画在 Y 上方, 所以要向上留 ascent.
-        Font* aFont = Sexy::FONT_BRIANNETOD12;
+        Font* aFont = ToolkitPlantHealthFont(thePlant);
+        if (aFont == nullptr)
+            aFont = Sexy::FONT_BRIANNETOD12;
         int aTextWidth = aFont->StringWidth(theLabel.mText);
         int aTextLeft = theLabel.mRightAligned ? theLabel.mTextX - aTextWidth : theLabel.mTextX;
         int aTextRight = aTextLeft + aTextWidth;
@@ -5091,6 +5143,7 @@ namespace
         if (!ToolkitBuildPlantHealthLabel(thePlant, aLabel))
             return;
 
+        g->SetFont(ToolkitPlantHealthFont(thePlant));
         ToolkitPlantDrawHealthBar(g, aLabel.mBarX, aLabel.mBarY, aLabel.mPercent, aLabel.mColor);
         ToolkitPlantDrawOutlinedText(g, aLabel.mText, aLabel.mTextX, aLabel.mTextY,
             aLabel.mRightAligned ? DrawStringJustification::DS_ALIGN_RIGHT : DrawStringJustification::DS_ALIGN_LEFT);
@@ -6042,6 +6095,13 @@ void Plant::DoSpecial()
     }
     case SeedType::SEED_UMBRELLA:
     {
+        Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
+        if (aBodyReanim != nullptr && aBodyReanim->IsAnimPlaying("anim_block"))
+        {
+            // 已撑开时命中不改变状态；收伞中命中则从当前进度反向回放到完全撑开。
+            UmbrellaReanimStartOrReverse(aBodyReanim);
+            break;
+        }
         if (mState != PlantState::STATE_UMBRELLA_TRIGGERED && mState != PlantState::STATE_UMBRELLA_REFLECTING)
         {
             mState = PlantState::STATE_UMBRELLA_TRIGGERED;
