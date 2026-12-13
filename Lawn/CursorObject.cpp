@@ -196,8 +196,12 @@ void CursorObject::Draw(Graphics* g)
     case CursorType::CURSOR_TYPE_PLANT_FROM_USABLE_COIN:
     case CursorType::CURSOR_TYPE_PLANT_FROM_DUPLICATOR:
     {
+        // 2026-12-11 坟墓模式: 气球僵尸卡换成"墓碑吞噬者"(植物卡), 光标按普通植物显示.
+        bool aGraveBusterCard = mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+            mType == SeedType::SEED_ZOMBIE_BALLOON;
+        SeedType aCursorSeed = aGraveBusterCard ? SeedType::SEED_GRAVEBUSTER : mType;
         float aOffsetX = -10.0f;
-        float aOffsetY = PlantDrawHeightOffset(mBoard, nullptr, mType, -1, -1) - 10.0f;
+        float aOffsetY = PlantDrawHeightOffset(mBoard, nullptr, aCursorSeed, -1, -1) - 10.0f;
 #ifdef _HAS_BLOOM_AND_DOOM_CONTENTS
         if (mType == SeedType::SEED_STINGER)
         {
@@ -205,12 +209,12 @@ void CursorObject::Draw(Graphics* g)
         }
         else 
 #endif
-        if (Plant::IsFlying(mType) || mType == SeedType::SEED_GRAVEBUSTER)
+        if (Plant::IsFlying(aCursorSeed) || aCursorSeed == SeedType::SEED_GRAVEBUSTER)
         {
             aOffsetY += 30.0f;
         }
         aOffsetY -= 15.0f;
-        if (mApp->IsIZombieLevel())
+        if (mApp->IsIZombieLevel() && !aGraveBusterCard)
         {
             aOffsetX -= 55.0f;
             aOffsetY -= 70.0f;
@@ -286,7 +290,14 @@ void CursorPreview::Update()
     if (mGridX >= 0 && mGridX < MAX_GRID_SIZE_X && mGridY >= 0 && mGridY <= MAX_GRID_SIZE_Y)
     {
         bool aShow = false;
-        if (mBoard->IsPlantInCursor() && mBoard->CanPlantAt(mGridX, mGridY, aSeedType) == PlantingReason::PLANTING_OK)
+        // 2026-12-11 坟墓模式: 气球僵尸卡换成"墓碑吞噬者", 只有鼠标在墓碑上才显示放置预览.
+        if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+            aSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+        {
+            GridItem* aGraveStone = mBoard->GetGraveStoneAt(mGridX, mGridY);
+            aShow = aGraveStone != nullptr && aGraveStone->GraveStoneIsIntact();
+        }
+        else if (mBoard->IsPlantInCursor() && mBoard->CanPlantAt(mGridX, mGridY, aSeedType) == PlantingReason::PLANTING_OK)
         {
             aShow = true;
         }
@@ -347,7 +358,10 @@ void CursorPreview::Draw(Graphics* g)
     else
     {
         float aOffsetX, aOffsetY;
-        if (mApp->IsIZombieLevel())
+        // 2026-12-11 坟墓模式: 气球僵尸卡换成"墓碑吞噬者", 预览按普通植物显示.
+        bool aGraveBusterCard = mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+            aSeedType == SeedType::SEED_ZOMBIE_BALLOON;
+        if (mApp->IsIZombieLevel() && !aGraveBusterCard)
         {
             float aHeight = PlantDrawHeightOffset(mBoard, nullptr, aSeedType, mGridX, mGridY);
             SeedType aLayoutType = SeedPacketGetLayoutSeedType(aSeedType);
@@ -383,7 +397,7 @@ void CursorPreview::Draw(Graphics* g)
         }
         else
         {
-            aOffsetY = PlantDrawHeightOffset(mBoard, nullptr, aSeedType, mGridX, mGridY);
+            aOffsetY = PlantDrawHeightOffset(mBoard, nullptr, aGraveBusterCard ? SeedType::SEED_GRAVEBUSTER : aSeedType, mGridX, mGridY);
             aOffsetX = 0.0f;
 
 #ifdef _HAS_BLOOM_AND_DOOM_CONTENTS

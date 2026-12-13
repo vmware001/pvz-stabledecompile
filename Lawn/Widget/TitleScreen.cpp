@@ -380,6 +380,18 @@ void TitleScreen::Update()
 		mLoadingThreadComplete = true;
 		mStartButton->SetDisabled(false);
 
+		// 测试用: PVZ_AUTOSTART=1 时在此处(与玩家点击标题同一就绪点)自动开始, 供无人值守/窗口在屏幕外的静默测试使用.
+		{
+			static bool sTestAutoStarted = false;
+			const char* aTestAutoStart = getenv("PVZ_AUTOSTART");
+			if (!sTestAutoStarted && aTestAutoStart != nullptr && aTestAutoStart[0] == '1')
+			{
+				sTestAutoStarted = true;
+				mApp->LoadingCompleted();
+				return;
+			}
+		}
+
 		if (/*mApp->IsScreenSaver() ||*/ mApp->IsParticleEditor())
 		{
 			mApp->LoadingCompleted();

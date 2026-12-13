@@ -52,7 +52,9 @@ public:
     int                 mLevel;                             //+0x24
     int                 mCoins;                             //+0x28
     int                 mFinishedAdventure;                 //+0x2C
-    int                 mChallengeRecords[100];             //+0x30
+    // 2026-12-11: 从 100 扩到 128, 给新增的「坟墓模式」(挑战索引 100) 留出位置;
+    // 前 100 项保留原位置，新增纪录追加到 v12 存档末尾。
+    int                 mChallengeRecords[128];             //+0x30
     long                mPurchases[80];                     //+0x1C0
     int                 mPlayTimeActivePlayer;              //+0x300
     int                 mPlayTimeInactivePlayer;            //+0x304

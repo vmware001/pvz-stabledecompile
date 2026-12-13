@@ -178,7 +178,7 @@ static void PvzToolkitBridgeUpdate()
 			aInfo->mCoins = aInfo->mCoins < 10000000 ? 10000000 : aInfo->mCoins;
 			for (int i = (int)StoreItem::STORE_ITEM_PLANT_GATLINGPEA; i <= (int)StoreItem::STORE_ITEM_PLANT_IMITATER; ++i)
 				aInfo->mPurchases[i] = 1;
-			for (int i = 0; i < 100; ++i)
+			for (int i = 0; i < NUM_CHALLENGE_MODES; ++i)
 			{
 				if (aInfo->mChallengeRecords[i] < 1)
 					aInfo->mChallengeRecords[i] = 1;
@@ -212,7 +212,9 @@ static void PvzToolkitBridgeUpdate()
 				gPvzToolkitBridge.packetDisplayType[i] = (int)Challenge::IZombieSeedTypeToZombieType(aPacket.mPacketType);
 			else
 				gPvzToolkitBridge.packetDisplayType[i] = (int)aPacket.mPacketType;
-			gPvzToolkitBridge.packetCost[i] = aBoard->GetCurrentPlantCost(aPacket.mPacketType, aPacket.mImitaterType);
+			// Slots are empty during seed selection. SEED_NONE is not a plant definition.
+			gPvzToolkitBridge.packetCost[i] = aPacket.mPacketType == SEED_NONE ? -1 :
+				aBoard->GetCurrentPlantCost(aPacket.mPacketType, aPacket.mImitaterType);
 		}
 		else
 		{
@@ -707,6 +709,13 @@ void LawnApp::MakeWindow()
 	SDL_RendererLogicalPresentation presentationMode;
 
 	mSDLWindow = SDL_CreateWindow(mTitle.c_str(), mWidth, mHeight, windowFlags);
+	// 测试用: 允许把窗口直接创建在屏幕外(PVZ_WINDOW_X), 便于无人值守静默测试时不打扰用户.
+	if (mSDLWindow != nullptr)
+	{
+		const char* aTestWindowX = getenv("PVZ_WINDOW_X");
+		if (aTestWindowX != nullptr)
+			SDL_SetWindowPosition(mSDLWindow, atoi(aTestWindowX), 0);
+	}
 #ifdef __ANDROID__
 	// Android has no D3D/desktop-GL backends: use SDL's default (OpenGL ES) and
 	// only steer away from the "gpu" backend, which cannot read pixels back for
@@ -3046,7 +3055,7 @@ bool LawnApp::DebugKeyDown(int theKey)
 //0x4522E0
 void LawnApp::HandleCmdLineParam(const std::string& theParamName, const std::string& theParamValue)
 {
-	if (theParamName == "--iz-endless" || theParamName == "--iz-plant-icons" || theParamName == "--iz-full-flowers" || theParamName == "--iz-strengthened" || theParamName == "--iz-enhanced" || theParamName == "--iz-pool-night" || theParamName == "--iz-roof-night" || theParamName == "--iz-plant-zombies" || theParamName == "--iz-resume")
+	if (theParamName == "--iz-endless" || theParamName == "--iz-plant-icons" || theParamName == "--iz-full-flowers" || theParamName == "--iz-strengthened" || theParamName == "--iz-enhanced" || theParamName == "--iz-pool-night" || theParamName == "--iz-roof-night" || theParamName == "--iz-plant-zombies" || theParamName == "--iz-grave" || theParamName == "--iz-resume")
 		return;
 	if (theParamName == "-tod")
 	{
@@ -4031,7 +4040,7 @@ void LawnApp::LoadingCompleted()
 		// (see GetCommandLineA in PortableWin32.cpp).  The shortcut only fires
 		// when one of the switches is explicitly present.
 		// 全新安装(空 userdata, 无档案)时 mPlayerInfo 为空, 走 IZE 快捷入口会在 PreNewGame 里崩溃, 这里退回正常菜单
-		if (aTestArgsAllowed && mPlayerInfo != nullptr && (strstr(GetCommandLineA(), "--iz-endless") != nullptr || strstr(GetCommandLineA(), "--iz-full-flowers") != nullptr || strstr(GetCommandLineA(), "--iz-strengthened") != nullptr || strstr(GetCommandLineA(), "--iz-enhanced") != nullptr || strstr(GetCommandLineA(), "--iz-pool-night") != nullptr || strstr(GetCommandLineA(), "--iz-roof-night") != nullptr || strstr(GetCommandLineA(), "--iz-plant-zombies") != nullptr))
+		if (aTestArgsAllowed && mPlayerInfo != nullptr && (strstr(GetCommandLineA(), "--iz-endless") != nullptr || strstr(GetCommandLineA(), "--iz-full-flowers") != nullptr || strstr(GetCommandLineA(), "--iz-strengthened") != nullptr || strstr(GetCommandLineA(), "--iz-enhanced") != nullptr || strstr(GetCommandLineA(), "--iz-pool-night") != nullptr || strstr(GetCommandLineA(), "--iz-roof-night") != nullptr || strstr(GetCommandLineA(), "--iz-plant-zombies") != nullptr || strstr(GetCommandLineA(), "--iz-grave") != nullptr))
 		{
 			KillBoard();
 			GameMode aMode = GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS;
@@ -4047,6 +4056,8 @@ void LawnApp::LoadingCompleted()
 				aMode = GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT;
 			else if (strstr(GetCommandLineA(), "--iz-plant-zombies") != nullptr)
 				aMode = GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
+			else if (strstr(GetCommandLineA(), "--iz-grave") != nullptr)
+				aMode = GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE;
 			// 调试用: 带 --iz-resume 时走真实菜单流程(先尝试读档, 有存档会弹"是否继续"), 方便验证存档/读档
 			bool aLookForSavedGame = strstr(GetCommandLineA(), "--iz-resume") != nullptr;
 			PreNewGame(aMode, aLookForSavedGame);
@@ -4428,7 +4439,8 @@ bool LawnApp::IsPuzzleMode()
 		(mGameMode >= GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_1 && mGameMode <= GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS) ||
 		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
+		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES ||
+		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE;
 }
 
 //0x453710
@@ -4468,7 +4480,8 @@ bool LawnApp::IsEndlessIZombie(GameMode theGameMode)
 	return theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS ||
 		theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 		theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-		theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
+		theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES ||
+		theGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE;
 }
 
 //0x453740
@@ -4524,7 +4537,8 @@ bool LawnApp::IsIZombieLevel()
 		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS ||
 		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
+		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES ||
+		mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE;
 }
 
 //0x453820

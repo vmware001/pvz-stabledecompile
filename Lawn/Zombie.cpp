@@ -924,6 +924,10 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
 
         mPhaseCounter = 150;
         mVariant = false;
+        // 2026-12-12 用户要求: 机枪豌豆僵尸只在植物僵尸模式(94)里改成 17 颗豌豆(500 血);
+        // 原版 War and Peas 2 等模式里保持普通僵尸的 270 血.
+        if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+            mBodyHealth = 500;
         break;
     }
 
@@ -956,12 +960,12 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
     // 2026-12-09 新增植物僵尸: 原版植物头动画 + 原版僵尸身体。
     case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 2026-12-12 用户要求: 17 颗豌豆(撑杆僵尸血量)
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_REPEATER_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 270;
+        mBodyHealth = mBodyMaxHealth = 500;  // 同上: 17 颗豌豆
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_FUMESHROOM_HEAD:
@@ -971,12 +975,18 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         break;
     case ZombieType::ZOMBIE_THREEPEATER_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
+        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量: 17 颗豌豆
         mPhaseCounter = 150;
         break;
     case ZombieType::ZOMBIE_KERNELPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
+        // 2026-12-12 用户要求: 玉米投手僵尸血条显示 28 颗豌豆(与西瓜投手/保护伞僵尸、原版路障僵尸一致):
+        // 本体 270 + 隐形路障护甲 370 -> (270+370-89)/20 向上取整 = 28.
+        mBodyHealth = mBodyMaxHealth = 270;
+        mHelmType = HelmType::HELMTYPE_TRAFFIC_CONE;
+        mHelmHealth = mHelmMaxHealth = 370;
+        AttachHelmet();
+        ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_UMBRELLA_HEAD:
@@ -1010,7 +1020,12 @@ void Zombie::ZombieInitialize(int theRow, ZombieType theType, bool theVariant, Z
         break;
     case ZombieType::ZOMBIE_CABBAGEPULT_HEAD:
         SetupPlantZombieHead();
-        mBodyHealth = mBodyMaxHealth = 500;  // 撑杆僵尸血量
+        // 2026-12-12 用户要求: 卷心菜投手僵尸血条显示 28 颗豌豆, 与玉米投手/西瓜投手僵尸相同结构.
+        mBodyHealth = mBodyMaxHealth = 270;
+        mHelmType = HelmType::HELMTYPE_TRAFFIC_CONE;
+        mHelmHealth = mHelmMaxHealth = 370;
+        AttachHelmet();
+        ReanimShowPrefix("anim_cone", RENDER_GROUP_HIDDEN);
         mPhaseCounter = 300;
         break;
     case ZombieType::ZOMBIE_STARFRUIT_HEAD:
@@ -1359,6 +1374,30 @@ void Zombie::BungeeDropZombie(Zombie* theDroppedZombie, int theGridX, int theGri
 }
 
 //0x524A70
+// 2026-12-12 用户要求: 下面这些植物僵尸的"行走速度"减半(攻击/射击速度不变, 仍按各自相位/动画计时).
+// 当前名单: 大喷菇/寒冰射手/双发射手/三线射手/杨桃/西瓜投手/火爆辣椒/忧郁蘑菇僵尸.
+// 2026-12-12 追加: 卷心菜投手/玉米投手僵尸速度恢复正常并移除(血量改为 28 颗豌豆);
+// 2026-12-12 第二轮追加: 豌豆射手僵尸/机枪豌豆僵尸也按用户要求改回原来的速度, 已从本列表移除.
+// 整个减速规则只在"IZE 植物僵尸"模式(94)里生效(见 PickRandomSpeed), 原版 War and Peas 2
+// 里的机枪豌豆/豌豆/火爆辣椒僵尸等保持原速.
+static bool IsPlantZombieWithHalfWalkSpeed(ZombieType theType)
+{
+    switch (theType)
+    {
+    case ZombieType::ZOMBIE_FUMESHROOM_HEAD:
+    case ZombieType::ZOMBIE_SNOW_PEA_HEAD:
+    case ZombieType::ZOMBIE_REPEATER_HEAD:
+    case ZombieType::ZOMBIE_THREEPEATER_HEAD:
+    case ZombieType::ZOMBIE_STARFRUIT_HEAD:
+    case ZombieType::ZOMBIE_MELONPULT_HEAD:
+    case ZombieType::ZOMBIE_JALAPENO_HEAD:
+    case ZombieType::ZOMBIE_GLOOMSHROOM_HEAD:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void Zombie::PickRandomSpeed()
 {
     if (mZombiePhase == ZombiePhase::PHASE_DOLPHIN_WALKING_IN_POOL)
@@ -1433,6 +1472,14 @@ void Zombie::PickRandomSpeed()
             mAnimTicksPerFrame = 15;
         }
     }
+
+    // 2026-12-12 用户要求: 指定的植物僵尸行走速度减半(在 UpdateAnimSpeed 之前改, 让走路动画也跟着变慢;
+    // 射击/攻击的相位计数与 PlayShooting 速率不受 mVelX 影响, 因此攻击速度保持不变).
+    // 2026-12-12 追加: 减速只在本改版新增的"IZE 植物僵尸"模式(94)生效, 原版 War and Peas /
+    // War and Peas 2 等模式里的同种僵尸(机枪豌豆/豌豆/火爆辣椒等)保持原速.
+    if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&
+        IsPlantZombieWithHalfWalkSpeed(mZombieType))
+        mVelX *= 0.5f;
 
     UpdateAnimSpeed();
 }
@@ -2529,6 +2576,17 @@ void Zombie::UpdateZombieGargantuar()
                     }
                 }
 
+                // 2026-12-11 坟墓模式: 巨人(白眼/红眼)一锤把墓碑砸碎.
+                // 这一锤如果已经砸到植物, 就不再顺带砸掉旁边格子里的墓碑(一锤只打一个目标).
+                if (aPlant == nullptr)
+                {
+                    GridItem* aGraveStone = FindGraveStoneTarget();
+                    if (aGraveStone != nullptr)
+                    {
+                        aGraveStone->BreakGraveStone();
+                    }
+                }
+
                 if (mApp->IsScaryPotterLevel())
                 {
                     int aGridX = mBoard->PixelToGridX(mPosX, mPosY);
@@ -2648,6 +2706,11 @@ void Zombie::UpdateZombieGargantuar()
     {
         if (FindPlantTarget(ZombieAttackType::ATTACKTYPE_CHEW))
         {
+            doSmash = true;
+        }
+        else if (FindGraveStoneTarget() != nullptr)
+        {
+            // 2026-12-11 坟墓模式: 墓碑挡在路上时停步把它砸碎.
             doSmash = true;
         }
         else if (mApp->IsScaryPotterLevel())
@@ -3087,6 +3150,16 @@ void Zombie::UpdateZombieSquashHead()
             else
             {
                 SquishAllInSquare(aTargetColumn, mRow, ZombieAttackType::ATTACKTYPE_CHEW);
+
+                // 2026-12-11 坟墓模式: 倭瓜僵尸砸下来时同样能砸毁墓碑.
+                if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+                {
+                    GridItem* aGraveStone = mBoard->GetGraveStoneAt(aTargetColumn, mRow);
+                    if (aGraveStone != nullptr)
+                    {
+                        aGraveStone->BreakGraveStone();
+                    }
+                }
             }
         }
 
@@ -4964,6 +5037,16 @@ void Zombie::UpdateZamboni()
         if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_BOBSLED_BONANZA)
         {
             mBoard->mIceTimer[mRow] = INT_MAX;
+        }
+    }
+
+    // 2026-12-11 坟墓模式: 冰车碾到墓碑时把墓碑撞断, 并对自己造成伤害.
+    if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE && !mFlatTires && !IsDeadOrDying())
+    {
+        GridItem* aGraveStone = FindGraveStoneTarget();
+        if (aGraveStone != nullptr)
+        {
+            ZamboniBreakGraveStone(aGraveStone);
         }
     }
 }
@@ -9175,6 +9258,30 @@ Plant* Zombie::FindPlantTarget(ZombieAttackType theAttackType)
     return nullptr;
 }
 
+// 2026-12-11 坟墓模式: 找到攻击范围内的墓碑(巨人砸碎 / 冰车撞断).
+// 只有坟墓模式里的墓碑会被处理, 其它模式(夜晚生存关的装饰性墓碑等)保持原版行为.
+GridItem* Zombie::FindGraveStoneTarget()
+{
+    if (mMindControlled || mApp->mGameMode != GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+        return nullptr;
+
+    Rect aAttackRect = GetZombieAttackRect();
+
+    GridItem* aGridItem = nullptr;
+    while (mBoard->IterateGridItems(aGridItem))
+    {
+        if (aGridItem->mDead || aGridItem->mGridItemType != GridItemType::GRIDITEM_GRAVESTONE ||
+            aGridItem->mGridY != mRow || !aGridItem->GraveStoneIsIntact())
+            continue;
+
+        Rect aGraveRect = mBoard->GetGraveStoneRect(aGridItem);
+        if (GetRectOverlap(aAttackRect, aGraveRect) >= 20)
+            return aGridItem;
+    }
+
+    return nullptr;
+}
+
 //0x52E840
 Zombie* Zombie::FindZombieTarget()
 {
@@ -9253,6 +9360,60 @@ void Zombie::SquishAllInSquare(int theX, int theY, ZombieAttackType theAttackTyp
                 }
             }
         }
+    }
+}
+
+// 2026-12-11 坟墓模式: 冰车撞断墓碑.
+// 每撞断一个墓碑对冰车造成 680 点伤害; 如果这次伤害会让血量第一次跌破"冒烟临界值"
+// (最大血量 / 3, 也就是 GetBodyDamageIndex() 变成 2 开始冒烟的阈值), 就把血量钉在
+// 临界值 - 1, 让冰车先拖着烟继续开, 下一次再撞断墓碑(或被打死)时才会爆炸.
+void Zombie::ZamboniBreakGraveStone(GridItem* theGraveStone)
+{
+    if (theGraveStone == nullptr || theGraveStone->mDead)
+        return;
+
+    theGraveStone->BreakGraveStone();
+
+    if (mDead || IsDeadOrDying() || mZombiePhase == ZombiePhase::PHASE_ZAMBONI_FLAT)
+        return;
+
+    const int aGraveDamage = 680;
+    int aCriticalHealth = mBodyMaxHealth / 3;
+    int aHealthBeforeDamage = mBodyHealth;
+    int aHealthAfterDamage = mBodyHealth - aGraveDamage;
+    if (aHealthBeforeDamage > aCriticalHealth && aHealthAfterDamage < aCriticalHealth)
+    {
+        aHealthAfterDamage = aCriticalHealth - 1;
+    }
+
+    int anOldDamageIndex = GetBodyDamageIndex();
+    mBodyHealth = aHealthAfterDamage;
+    mJustGotShotCounter = 25;
+    mApp->PlayFoley(FoleyType::FOLEY_SHIELD_HIT);
+
+    if (mBodyHealth > 0)
+    {
+        Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
+        if (aBodyReanim != nullptr && anOldDamageIndex != GetBodyDamageIndex())
+        {
+            if (GetBodyDamageIndex() == 1)
+            {
+                aBodyReanim->SetImageOverride("Zombie_zamboni_1", IMAGE_REANIM_ZOMBIE_ZAMBONI_1_DAMAGE1);
+                aBodyReanim->SetImageOverride("Zombie_zamboni_2", IMAGE_REANIM_ZOMBIE_ZAMBONI_2_DAMAGE1);
+            }
+            else if (GetBodyDamageIndex() == 2)
+            {
+                aBodyReanim->SetImageOverride("Zombie_zamboni_1", IMAGE_REANIM_ZOMBIE_ZAMBONI_1_DAMAGE2);
+                aBodyReanim->SetImageOverride("Zombie_zamboni_2", IMAGE_REANIM_ZOMBIE_ZAMBONI_2_DAMAGE2);
+                if (mZombiePhase != ZombiePhase::PHASE_ZAMBONI_FLAT)
+                    AddAttachedParticle(27, 72, ParticleEffect::PARTICLE_ZAMBONI_SMOKE);
+            }
+        }
+    }
+
+    if (mBodyHealth <= 0)
+    {
+        ZamboniDeath(0U);
     }
 }
 
@@ -9763,6 +9924,17 @@ void Zombie::CheckIfPreyCaught()
         {
             EatPlant(aPlant);
             return;
+        }
+
+        // 2026-12-11 坟墓模式: 墓碑按"植物"处理, 僵尸也会停下来啃墓碑(血量 600, 普通植物 2 倍).
+        if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+        {
+            GridItem* aGraveStone = FindGraveStoneTarget();
+            if (aGraveStone != nullptr && aGraveStone->GraveStoneIsIntact())
+            {
+                EatGraveStone(aGraveStone);
+                return;
+            }
         }
     }
     
@@ -10961,6 +11133,43 @@ void Zombie::EatPlant(Plant* thePlant)
             }
         }
     }
+}
+
+// 2026-12-11 坟墓模式: 僵尸啃食墓碑(墓碑血量 = 普通植物 300 的 2 倍 = 600, 见 GridItem::GRAVE_STONE_MAX_HEALTH).
+void Zombie::EatGraveStone(GridItem* theGraveStone)
+{
+    if (theGraveStone == nullptr || theGraveStone->mDead)
+        return;
+
+    if (mZombiePhase == ZombiePhase::PHASE_DANCER_DANCING_IN)
+    {
+        mPhaseCounter = 1;
+        return;
+    }
+
+    if (mYuckyFace)
+        return;
+
+    StartEating();
+
+    if (mZombiePhase == ZombiePhase::PHASE_SQUASH_PRE_LAUNCH)
+        return;
+
+    if (mChilledCounter > 0 && mZombieAge % 2 == 1)
+        return;
+
+    int aChewDamage = DAMAGE_PER_EAT;
+    if (gPvzToolkitBridge.flags & TK_CHEAT_PLANT_INVINCIBLE)
+        aChewDamage = 0;
+    else if (gPvzToolkitBridge.flags & TK_CHEAT_PLANT_WEAK)
+        aChewDamage *= 3;
+
+    if (mZombieAge % 40 == 0)
+    {
+        mApp->PlayFoley(FoleyType::FOLEY_CHOMP);
+    }
+
+    theGraveStone->GraveStoneDamage(aChewDamage);
 }
 
 //0x52FE10

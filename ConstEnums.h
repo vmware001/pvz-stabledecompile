@@ -498,6 +498,7 @@ enum GameMode : int
 #ifdef _CONSOLE_MINIGAMES
     GAMEMODE_CHALLENGE_HEAVY_WEAPON,
 #endif
+    GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE,     // 坟墓模式: 植物生成同满花, 墓碑周期生成魅惑僵尸
     NUM_GAME_MODES
 };
 enum GameObjectType
@@ -590,7 +591,9 @@ enum GridItemState
     GRIDITEM_STATE_RAKE_ATTRACTING = 26,
     GRIDITEM_STATE_RAKE_WAITING = 27,
     GRIDITEM_STATE_RAKE_TRIGGERED = 28,
-    GRIDITEM_STATE_BRAIN_SQUISHED = 29
+    GRIDITEM_STATE_BRAIN_SQUISHED = 29,
+    // 2026-12-11 坟墓模式: 墓碑被摧毁时的"被啃食/碎裂"动画状态(动画结束后 GridItemDie).
+    GRIDITEM_STATE_GRAVESTONE_EATEN = 30
 };
 enum GridSquareType
 {

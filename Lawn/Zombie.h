@@ -78,6 +78,7 @@ public:
 };
 
 class Plant;
+class GridItem;
 class Reanimation;
 class TodParticleSystem;
 class Zombie : public GameObject
@@ -204,6 +205,7 @@ public:
     void                            CheckIfPreyCaught();
     void                            EatZombie(Zombie* theZombie);
     void                            EatPlant(Plant* thePlant);
+    void                            EatGraveStone(GridItem* theGraveStone);
     void                            Update();
     void                            DieNoLoot();
     /*inline*/ void                 DieWithLoot();
@@ -227,6 +229,7 @@ public:
     void                            PickBungeeZombieTarget(int theColumn);
     int                             CountBungeesTargetingSunFlowers();
     Plant*                          FindPlantTarget(ZombieAttackType theAttackType);
+    GridItem*                       FindGraveStoneTarget();
     void                            CheckSquish(ZombieAttackType theAttackType);
     void                            RiseFromGrave(int theCol, int theRow);
     void                            UpdateZombieRiseFromGrave();
@@ -351,6 +354,7 @@ public:
     void                            DrawBungeeTarget(Graphics* g);
     void                            BungeeDie();
     void                            ZamboniDeath(unsigned int theDamageFlags);
+    void                            ZamboniBreakGraveStone(GridItem* theGraveStone);
     void                            CatapultDeath(unsigned int theDamageFlags);
     bool                            SetupDrawZombieWon(Graphics* g);
     void                            WalkIntoHouse();

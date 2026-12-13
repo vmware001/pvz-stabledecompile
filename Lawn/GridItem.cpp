@@ -15,6 +15,14 @@
 
 using namespace Sexy;
 
+// 修改器"显示血量"的字体与描边文字绘制(定义在 Zombie.cpp).
+extern Font* ToolkitGetZombieHealthFont();
+extern void ToolkitDrawZombieHealthString(Graphics* g, const SexyString& theText, int thePosX, int thePosY,
+    DrawStringJustification theJustification, const Color& theColor);
+
+// 2026-12-11 坟墓模式: 墓碑血量(普通植物 300 的 2 倍)的类外定义.
+const int GridItem::GRAVE_STONE_MAX_HEALTH;
+
 //0x44CFA0
 GridItem::GridItem()
 {
@@ -138,6 +146,42 @@ void GridItem::DrawIZombieBrain(Graphics* g)
     g->SetColorizeImages(false);
 }
 
+// 2026-12-11 坟墓模式: 墓碑贴图(Tombstones.jpg + Tombstones_.png alpha 掩码)是 5 列 x 4 行、
+// 每格 86x91 的图集, 但每格墓碑在图格里的位置/大小并不一致(有的顶端是细长的十字架,
+// 有的整体更小/更低), 所以路障/铁桶头饰要按当前图格的实际轮廓定位, 才能看起来"戴"在墓碑顶上.
+// 下面三个表由 alpha 掩码逐格实测得到(坐标以图格左上角为原点):
+//   sGraveCelTop       不透明像素的最高行(墓碑顶端)
+//   sGraveCelWideTop   墓碑主体开始的行(忽略十字架等细长顶尖), 头饰底边坐在这一行
+//   sGraveCelCenterX   不透明像素的水平中心
+static const int sGraveCelTop[4][5] = {
+    {  1, 10,  0,  1,  2 },
+    { 25, 28, 36, 25, 23 },
+    {  1, 10,  0,  1,  2 },
+    { 11, 15,  7,  8,  8 },
+};
+static const int sGraveCelWideTop[4][5] = {
+    {  5, 16, 18, 29, 10 },
+    { 28, 34, 49, 34, 32 },
+    {  5, 16, 18, 29, 10 },
+    { 14, 20, 23, 34, 15 },
+};
+static const int sGraveCelCenterX[4][5] = {
+    { 43, 43, 42, 45, 44 },
+    { 43, 45, 44, 44, 47 },
+    { 43, 43, 42, 45, 44 },
+    { 43, 45, 44, 46, 47 },
+};
+
+// Match Plant::UpdateGraveBuster: the four-second countdown starts after landing.
+static constexpr int GRAVE_BUSTER_TICKS = 400;
+static constexpr int GRAVE_BREAK_TICKS = 60;
+
+static int GraveEatenClip(int remaining, int duration, int height)
+{
+    return TodAnimateCurve(0, duration, ClampInt(duration - remaining, 0, duration),
+        0, height - 24, TodCurves::CURVE_LINEAR);
+}
+
 //0x44D3A0
 void GridItem::DrawGraveStone(Graphics* g)
 {
@@ -175,12 +219,130 @@ void GridItem::DrawGraveStone(Graphics* g)
         aExtraTopClip = TodAnimateCurveFloat(400, 0, aPlant->mStateCountdown, 10.0f, 40.0f, TodCurves::CURVE_LINEAR);
     }
 
+    // 2026-12-11 坟墓模式: 墓碑被摧毁时的"被啃食"动画 —— 顶端逐渐被啃掉, 最后碎成土块.
+    // 用墓碑吞噬者吃墓碑的动画节奏(啃掉顶部 + 碎石飞溅); 带墓碑吞噬者时动画更慢更完整.
+    if (mGridItemState == GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN)
+    {
+        int duration = mGridItemReanimID == ReanimationID::REANIMATIONID_NULL ? GRAVE_BREAK_TICKS : GRAVE_BUSTER_TICKS;
+        aExtraTopClip = GraveEatenClip(mSunCount, duration, aCelHeight);
+    }
+
     Rect aSrcRect(aCelWidth * aGraveCol, aCelHeight * aGraveRow + aExtraTopClip, aCelWidth, aVisibleHeight - aExtraBottomClip - aExtraTopClip);
     Rect aSrcRectDirt(aCelWidth * aGraveCol, aCelHeight * aGraveRow, aCelWidth, aVisibleHeightDirt);
     int x = mBoard->GridToPixelX(mGridX, mGridY) + aGridCelOffsetX - 4;
     int y = mBoard->GridToPixelY(mGridX, mGridY) + aCelHeight + aGridCelOffsetY - 9;
-    g->DrawImage(IMAGE_TOMBSTONES, x, y - aVisibleHeight + aExtraTopClip, aSrcRect);
+
+    // 2026-12-11 坟墓模式: 墓碑使用魅惑僵尸的紫色(先正片叠底, 再额外叠加一次);
+    // 路障/铁桶坟墓会在墓碑顶部再顶一个路障/铁桶头饰.
+    bool aGraveModeCharmed = mApp != nullptr && mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+        (mZombieType == ZombieType::ZOMBIE_NORMAL || mZombieType == ZombieType::ZOMBIE_TRAFFIC_CONE ||
+         mZombieType == ZombieType::ZOMBIE_PAIL);
+    int aGraveTopY = y - aVisibleHeight + aExtraTopClip;
+
+    Color anOldColor = g->GetColor();
+    bool anOldColorize = g->GetColorizeImages();
+    int anOldDrawMode = g->GetDrawMode();
+
+    if (aGraveModeCharmed)
+    {
+        g->SetColorizeImages(true);
+        g->SetColor(ZOMBIE_MINDCONTROLLED_COLOR);
+    }
+    g->DrawImage(IMAGE_TOMBSTONES, x, aGraveTopY, aSrcRect);
+    if (aGraveModeCharmed)
+    {
+        // 与魅惑僵尸完全一致的"正片叠底 + 额外叠加"紫色.
+        g->SetDrawMode(Graphics::DRAWMODE_ADDITIVE);
+        g->DrawImage(IMAGE_TOMBSTONES, x, aGraveTopY, aSrcRect);
+        g->SetDrawMode(anOldDrawMode);
+        g->SetColorizeImages(anOldColorize);
+        g->SetColor(anOldColor);
+    }
     g->DrawImage(IMAGE_TOMBSTONE_MOUNDS, x, y - aVisibleHeightDirt, aSrcRectDirt);
+
+    if (aGraveModeCharmed && mZombieType != ZombieType::ZOMBIE_NORMAL && aExtraTopClip <= 0)
+    {
+        Image* aHelmetImage = mZombieType == ZombieType::ZOMBIE_TRAFFIC_CONE ?
+            IMAGE_REANIM_ZOMBIE_CONE1 : IMAGE_REANIM_ZOMBIE_BUCKET1;
+        const float aHelmetScale = 0.8f;
+        // 头饰图片里"与墓碑顶端接触"的位置(路障底座 / 铁桶桶底)及该处的水平中心(图片像素).
+        const bool aIsCone = mZombieType == ZombieType::ZOMBIE_TRAFFIC_CONE;
+        const float aHelmetAnchorX = aIsCone ? 34.0f : 30.0f;
+        const float aHelmetAnchorY = aIsCone ? 53.0f : 47.0f;
+        // 头饰底边略微压进墓碑顶部, 看起来是"套/戴"在墓碑上.
+        const float aHelmetSink = 5.0f;
+
+        int aVisibleBottomRow = aVisibleHeight - aExtraBottomClip - 1;
+        int aStoneTopRow = sGraveCelTop[aGraveRow][aGraveCol];
+        if (aVisibleBottomRow >= aStoneTopRow)
+        {
+            // 墓碑还没完全升出地面时, 头饰先坐在露出来的墓碑尖顶上;
+            // 完全升好后落到墓碑主体顶部(带十字架的墓碑不会出现帽子悬在十字架尖端的情况).
+            int aContactRow = sGraveCelWideTop[aGraveRow][aGraveCol];
+            if (aContactRow > aVisibleBottomRow)
+                aContactRow = aStoneTopRow;
+
+            float aHelmetX = (float)(x + sGraveCelCenterX[aGraveRow][aGraveCol]) - aHelmetAnchorX * aHelmetScale;
+            float aHelmetY = (float)(aGraveTopY + aContactRow) + aHelmetSink - aHelmetAnchorY * aHelmetScale;
+            // 2026-12-11 用户要求: 头饰加上紫色, 且要和"魅惑的路障/铁桶僵尸"头顶的颜色一致.
+            // 魅惑僵尸的 reanim 画法是: 贴图先用 ZOMBIE_MINDCONTROLLED_COLOR 正片叠底画一遍,
+            // 再以同色 ADDITIVE 叠加一遍; 这里用完全相同的两次绘制, 颜色与魅惑僵尸的头饰一致.
+            g->SetColorizeImages(true);
+            g->SetColor(ZOMBIE_MINDCONTROLLED_COLOR);
+            TodDrawImageScaledF(g, aHelmetImage, aHelmetX, aHelmetY, aHelmetScale, aHelmetScale);
+            g->SetDrawMode(Graphics::DRAWMODE_ADDITIVE);
+            TodDrawImageScaledF(g, aHelmetImage, aHelmetX, aHelmetY, aHelmetScale, aHelmetScale);
+            g->SetDrawMode(anOldDrawMode);
+            g->SetColorizeImages(anOldColorize);
+            g->SetColor(anOldColor);
+        }
+    }
+
+    // 2026-12-12 用户要求: 墓碑既然按植物处理, 修改器"显示血量"打开时也要显示墓碑血量;
+    // 但只在鼠标指到这个墓碑上时才显示(和植物血量一样是"悬停才显示"的效果).
+    bool aGraveHovered = false;
+    if (mApp != nullptr && mApp->mWidgetManager != nullptr)
+    {
+        int aMouseX = mApp->mWidgetManager->mLastMouseX - mBoard->mX - mApp->mDDInterface->mWideScreenOffsetX;
+        int aMouseY = mApp->mWidgetManager->mLastMouseY - mBoard->mY - mApp->mDDInterface->mWideScreenOffsetY;
+        Rect aGraveRect = mBoard->GetGraveStoneRect(this);
+        aGraveHovered = aMouseX >= aGraveRect.mX && aMouseX < aGraveRect.mX + aGraveRect.mWidth &&
+            aMouseY >= aGraveRect.mY && aMouseY < aGraveRect.mY + aGraveRect.mHeight;
+    }
+    if (aGraveModeCharmed && aGraveHovered && (gPvzToolkitBridge.flags & TK_CHEAT_SHOW_HEALTH) != 0 &&
+        mGridItemState != GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN)
+    {
+        int aHealth = GraveStoneGetHealth();
+        if (aHealth < 0)
+            aHealth = 0;
+        if (aHealth > GRAVE_STONE_MAX_HEALTH)
+            aHealth = GRAVE_STONE_MAX_HEALTH;
+        float aPercent = (float)aHealth / (float)GRAVE_STONE_MAX_HEALTH;
+
+        Color aFillColor(75, 255, 75);
+        if (aPercent <= 1.0f / 3.0f)
+            aFillColor = Color(255, 75, 75);
+        else if (aPercent <= 2.0f / 3.0f)
+            aFillColor = Color(255, 255, 75);
+
+        int aBarX = x + aCelWidth / 2 - 20;
+        int aBarY = aGraveTopY - 12;
+        g->SetColor(Color(40, 40, 40));
+        g->FillRect(aBarX, aBarY, 40, 4);
+        g->SetColor(aFillColor);
+        g->FillRect(aBarX + 1, aBarY + 1, (int)(38.0f * aPercent), 2);
+
+        g->SetFont(ToolkitGetZombieHealthFont());
+        SexyString aHealthText = StrFormat(_S("%d"), aHealth);
+        ToolkitDrawZombieHealthString(g, aHealthText, aBarX + 20, aBarY - 2,
+            DrawStringJustification::DS_ALIGN_CENTER, Color::Black);
+        ToolkitDrawZombieHealthString(g, aHealthText, aBarX + 19, aBarY - 3,
+            DrawStringJustification::DS_ALIGN_CENTER, Color::Black);
+        ToolkitDrawZombieHealthString(g, aHealthText, aBarX + 21, aBarY - 1,
+            DrawStringJustification::DS_ALIGN_CENTER, Color::Black);
+        ToolkitDrawZombieHealthString(g, aHealthText, aBarX + 20, aBarY - 2,
+            DrawStringJustification::DS_ALIGN_CENTER, Color::White);
+    }
 }
 
 //0x44D690
@@ -439,6 +601,86 @@ void GridItem::AddGraveStoneParticles()
     mApp->PlayFoley(FoleyType::FOLEY_DIRT_RISE);
 }
 
+// 2026-12-11 坟墓模式: 墓碑按 "植物" 处理, 血量 = 普通植物 300 x 2 = 600.
+// GridItem 结构体不能改大小(存档是结构体裸拷贝), 所以借用墓碑本来用不到的 mSeedType 字段存血量.
+int GridItem::GraveStoneGetHealth()
+{
+    return (int)mSeedType;
+}
+
+void GridItem::GraveStoneSetHealth(int theHealth)
+{
+    mSeedType = (SeedType)theHealth;
+}
+
+bool GridItem::GraveStoneIsIntact()
+{
+    return !mDead && mGridItemType == GridItemType::GRIDITEM_GRAVESTONE &&
+        mGridItemState != GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN;
+}
+
+// 墓碑开始播放"被啃食/碎裂"动画: 顶端逐渐被啃掉, 定时飞溅土块, 结束后 GridItemDie.
+//  - 带墓碑吞噬者(卡片): 动画更长, 并生成墓碑吞噬者的原版啃食动画(REANIM_GRAVE_BUSTER);
+//  - 被巨人/冰车/倭瓜/子弹/僵尸啃食摧毁: 用较短的碎裂动画(同样保留"被吃掉"的观感).
+void GridItem::GraveStoneStartEaten(bool theWithGraveBusterReanim)
+{
+    if (mDead || mGridItemType != GridItemType::GRIDITEM_GRAVESTONE ||
+        mGridItemState == GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN)
+        return;
+
+    mGridItemState = GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN;
+    mSunCount = GRAVE_BREAK_TICKS;
+
+    int aXOffset = mBoard->mGridCelOffset[mGridX][mGridY][0];
+    int aYOffset = mBoard->mGridCelOffset[mGridX][mGridY][1];
+    int aCellX = mBoard->GridToPixelX(mGridX, mGridY) + aXOffset;
+    int aCellY = mBoard->GridToPixelY(mGridX, mGridY) + aYOffset;
+
+    if (theWithGraveBusterReanim)
+    {
+        // Finish emergence before chewing so the stone and its eater share one baseline.
+        mGridItemCounter = 100;
+        Reanimation* aReanim = mApp->AddReanimation((float)aCellX, (float)(aCellY - 40), mRenderOrder + 3,
+            ReanimationType::REANIM_GRAVE_BUSTER);
+        if (aReanim != nullptr)
+        {
+            aReanim->PlayReanim("anim_land", ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD, 0, RandRangeFloat(10.0f, 15.0f));
+            mGridItemReanimID = mApp->ReanimationGetID(aReanim);
+            mSunCount = GRAVE_BUSTER_TICKS;
+        }
+        mApp->PlayFoley(FoleyType::FOLEY_GRAVEBUSTERCHOMP);
+    }
+    else
+    {
+        mApp->AddTodParticle(aCellX + 40, aCellY - 30, mRenderOrder + 2, ParticleEffect::PARTICLE_GRAVE_BUSTER);
+        mApp->PlayFoley(FoleyType::FOLEY_GRAVESTONE_RUMBLE);
+    }
+}
+
+// 墓碑受到"植物伤害"(僵尸啃食/机枪僵尸子弹/倭瓜等); 血量归零后播放碎裂动画.
+void GridItem::GraveStoneDamage(int theDamage)
+{
+    if (!GraveStoneIsIntact())
+        return;
+
+    int aHealth = GraveStoneGetHealth();
+    if (aHealth <= 0)
+        aHealth = GRAVE_STONE_MAX_HEALTH;
+    aHealth -= max(theDamage, 0);
+    GraveStoneSetHealth(aHealth);
+
+    if (aHealth <= 0)
+    {
+        GraveStoneStartEaten(false);
+    }
+}
+
+// 2026-12-11 坟墓模式: 墓碑被巨人砸碎 / 冰车撞断 / 倭瓜砸毁时, 播放"被啃食"碎裂动画.
+void GridItem::BreakGraveStone()
+{
+    GraveStoneStartEaten(false);
+}
+
 //0x44E1B0
 void GridItem::OpenPortal()
 {
@@ -586,7 +828,8 @@ void GridItem::UpdateBrain()
 void GridItem::Update()
 {
     Reanimation* aGridItemReanim = mApp->ReanimationTryToGet(mGridItemReanimID);
-    if (aGridItemReanim)
+    // The free-standing Grave Buster is already advanced by the effect system.
+    if (aGridItemReanim && mGridItemState != GRIDITEM_STATE_GRAVESTONE_EATEN)
     {
         aGridItemReanim->Update();
     }
@@ -612,6 +855,55 @@ void GridItem::Update()
     if (mGridItemType == GridItemType::GRIDITEM_IZOMBIE_BRAIN)
     {
         UpdateBrain();
+    }
+
+    // 2026-12-11 坟墓模式: 墓碑作为可被啃食的"植物"对象.
+    if (mGridItemType == GridItemType::GRIDITEM_GRAVESTONE &&
+        mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+    {
+        if (mGridItemState == GridItemState::GRIDITEM_STATE_GRAVESTONE_EATEN)
+        {
+            if (aGridItemReanim && aGridItemReanim->mLoopType == ReanimLoopType::REANIM_PLAY_ONCE_AND_HOLD)
+            {
+                if (aGridItemReanim->mLoopCount > 0)
+                    aGridItemReanim->PlayReanim("anim_idle", ReanimLoopType::REANIM_LOOP, 10, 12.0f);
+                return;
+            }
+            // 被啃食/碎裂动画: 每 15 帧飞溅一次土块, 播完才真正销毁.
+            if (mSunCount > 0)
+                mSunCount--;
+            if (aGridItemReanim)
+            {
+                int x = mBoard->GridToPixelX(mGridX, mGridY) + mBoard->mGridCelOffset[mGridX][mGridY][0];
+                int y = mBoard->GridToPixelY(mGridX, mGridY) + mBoard->mGridCelOffset[mGridX][mGridY][1];
+                int clip = GraveEatenClip(mSunCount, GRAVE_BUSTER_TICKS, IMAGE_TOMBSTONES->GetCelHeight());
+                aGridItemReanim->SetPosition((float)x, (float)(y - 40 + clip));
+            }
+            if (mSunCount > 0 && mSunCount % 15 == 0)
+            {
+                int aXOffset = mBoard->mGridCelOffset[mGridX][mGridY][0];
+                int aYOffset = mBoard->mGridCelOffset[mGridX][mGridY][1];
+                int aXPos = mBoard->GridToPixelX(mGridX, mGridY) + aXOffset + 40;
+                // 2026-12-12 用户反馈"粒子效果显示在上方、错位": 对齐原版墓碑吞噬者的粒子位置(格子中线附近),
+                // 即植物 mY + 40(Plant::UpdateGraveBuster 里的 AddAttachedParticle(mX+40, mY+40)).
+                int aYPos = mBoard->GridToPixelY(mGridX, mGridY) + aYOffset + 40;
+                mApp->AddTodParticle(aXPos, aYPos, mRenderOrder + 2, ParticleEffect::PARTICLE_GRAVE_BUSTER_DIE);
+            }
+            if (mSunCount <= 0)
+            {
+                int aXOffset = mBoard->mGridCelOffset[mGridX][mGridY][0];
+                int aYOffset = mBoard->mGridCelOffset[mGridX][mGridY][1];
+                int aXPos = mBoard->GridToPixelX(mGridX, mGridY) + aXOffset + 40;
+                int aYPos = mBoard->GridToPixelY(mGridX, mGridY) + aYOffset + 40;
+                mApp->AddTodParticle(aXPos, aYPos, mRenderOrder + 2, ParticleEffect::PARTICLE_GRAVE_BUSTER_DIE);
+                GridItemDie();
+            }
+        }
+        else if (GraveStoneGetHealth() <= 0)
+        {
+            // 刚生成/读档进来的墓碑: 初始化血量(旧存档里该字段是 0).
+            GraveStoneSetHealth(GRAVE_STONE_MAX_HEALTH);
+        }
     }
 }
 
@@ -670,4 +962,3 @@ void GridItem::UpdateRake()
         }
     }
 }
-

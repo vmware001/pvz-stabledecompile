@@ -4782,6 +4782,19 @@ void Challenge::PuzzleNextStageClear()
 			aGridItem->GridItemDie();
 		}
 	}
+	// 2026-12-12 修复: 无尽 IZE 的下一关沿用同一个 Board(本函数后紧接 IZombieInitLevel 重新铺植物),
+	// 上一关收尾 5 秒里植物/僵尸还在射, 空中残留的子弹(含投掷物)不会随植物/僵尸一起消失,
+	// 到下一关会继续飞并打伤新铺的植物. 这里把场上所有子弹统一清掉.
+	{
+		Projectile* aProjectile = nullptr;
+		while (mBoard->IterateProjectiles(aProjectile))
+		{
+			if (!aProjectile->mDead)
+			{
+				aProjectile->Die();
+			}
+		}
+	}
 
 	mSurvivalStage++;
 	mBoard->ClearAdviceImmediately();
@@ -4985,6 +4998,39 @@ void Challenge::IZombieMouseDownWithZombie(int theX, int theY, int theClickCount
 		SeedType aSeedType = mBoard->mCursorObject->mType;
 		int aGridX = mBoard->PlantingPixelToGridX(theX, theY, aSeedType);
 		int aGridY = mBoard->PlantingPixelToGridY(theX, theY, aSeedType);
+
+		// 2026-12-11 坟墓模式: 卡槽里的"气球僵尸"卡改成"墓碑吞噬者"——放到墓碑上会召唤墓碑吞噬者
+		// 啃掉该墓碑(原版被吃动画), 150 阳光, 一次消耗一个墓碑.
+		if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+			aSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+		{
+			if (theClickCount && aGridX != -1 && aGridY != -1)
+			{
+				GridItem* aGraveStone = mBoard->GetGraveStoneAt(aGridX, aGridY);
+				if (aGraveStone == nullptr || !aGraveStone->GraveStoneIsIntact())
+				{
+					mBoard->DisplayAdvice(_S("[ADVICE_GRAVEBUSTERS_ON_GRAVES]"), MESSAGE_STYLE_HINT_FAST, ADVICE_PLANT_GRAVEBUSTERS_ON_GRAVES);
+					return;
+				}
+
+				int aCost = mBoard->GetCurrentPlantCost(aSeedType, SeedType::SEED_NONE);
+				if (!mApp->mEasyPlantingCheat && !mBoard->TakeSunMoney(aCost))
+				{
+					return;
+				}
+
+				aGraveStone->GraveStoneStartEaten(true);
+				int aSeedBankIndex = mBoard->mCursorObject->mSeedBankIndex;
+				if (aSeedBankIndex >= 0 && aSeedBankIndex < mBoard->mSeedBank->mNumPackets)
+				{
+					mBoard->mSeedBank->mSeedPackets[aSeedBankIndex].WasPlanted();
+				}
+				mApp->PlayFoley(FoleyType::FOLEY_PLANT);
+				mBoard->ClearCursor();
+				return;
+			}
+		}
+
 		if (aGridX != -1 && aGridY != -1 && theClickCount)
 		{
 			PlantingReason aReason = CanPlantAt(aGridX, aGridY, aSeedType);
@@ -6097,6 +6143,9 @@ void Challenge::IZombieInitLevel()
 		IZombiePlacePlants(SEED_MAGNETSHROOM, 1, 4);
 		break;
 	case GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS:
+	// 2026-12-11 坟墓模式: 植物生成与「原版满花」完全一致(不强化、特殊阵型概率 1/5、主题均匀随机),
+	// 之后再按关卡把 1~3 列的非向日葵植物随机替换成墓碑.
+	case GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED:
 	case GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT:
@@ -6126,7 +6175,7 @@ void Challenge::IZombieInitLevel()
 			aPuffshroomCount = RandRangeInt(ClampInt(2 + mSurvivalStage / 3, 2, 5), ClampInt(3 + mSurvivalStage / 2, 2, 7));
 		}
 		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
-			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+			mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES || mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
 			aPuffshroomCount = min(aPuffshroomCount, 5);
 		int aVanillaSunflower = 8 - aPuffshroomCount;
 		int aSunflowerCount = aVanillaSunflower;
@@ -6151,6 +6200,18 @@ void Challenge::IZombieInitLevel()
 		{
 			aSunflowerCount = Rand(3) < 2 ? 4 : 3;
 			aPuffshroomCount = 8 - aSunflowerCount;
+		}
+		// 2026-12-12 用户要求: 泳池黑夜模式的向日葵数量平均 +1/5 (即期望值 = 原规则 ×1.2), 其它模式不变.
+		// 基准增量 q = n/5 必得, 余数 r = n%5 再以 r/5 的概率 +1, 长期平均正好是 n × 1.2;
+		// 小喷菇按「向日葵 + 小喷菇 = 8」联动减少(下限 0), 回复主题额外 +5 朵的逻辑不受影响.
+		if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT)
+		{
+			const int aSunflowerExtraBase = aSunflowerCount / 5;
+			const int aSunflowerExtraRemainder = aSunflowerCount % 5;
+			aSunflowerCount += aSunflowerExtraBase;
+			if (Rand(5) < aSunflowerExtraRemainder)
+				aSunflowerCount++;
+			aPuffshroomCount = max(0, 8 - aSunflowerCount);
 		}
 		IZombiePlacePlantsEvenly(SEED_SUNFLOWER, aSunflowerCount, -1);
 		IZombiePlacePlants(SEED_PUFFSHROOM, aPuffshroomCount, -1);
@@ -6363,6 +6424,12 @@ void Challenge::IZombieInitLevel()
 		TOD_ASSERT();
 	}
 
+	// 2026-12-11 坟墓模式: 植物布好之后, 按关卡在 1~3 列随机替换非向日葵植物, 生成 1~3 个魅惑僵尸坟墓.
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+	{
+		IZombiePlaceGraveStones();
+	}
+
 	// 2026-12-10 用户要求: 植物僵尸模式(94)场上所有磁力菇/吸金磁替换为魅惑菇.
 	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
 	{
@@ -6381,9 +6448,179 @@ void Challenge::IZombieInitLevel()
 	mBoard->mBonusLawnMowersRemaining = 0;
 }
 
+// 2026-12-11 坟墓模式: 每个墓碑生成魅惑僵尸的间隔(帧, 100 帧/秒): 10~15 秒.
+// 2026-12-12 用户要求: 改成 15~20 秒.
+static const int I_ZOMBIE_GRAVE_SPAWN_MIN = 1500;
+static const int I_ZOMBIE_GRAVE_SPAWN_MAX = 2000;
+// 2026-12-11 用户要求: 墓碑生成后 1s 内就要出第一只僵尸(墓碑升起约需 0.7s, 这里再给 0~0.2s).
+static const int I_ZOMBIE_GRAVE_FIRST_SPAWN_MIN = 0;
+static const int I_ZOMBIE_GRAVE_FIRST_SPAWN_MAX = 20;
+
+// 2026-12-11 坟墓模式: 把 1~3 列里随机一个非向日葵植物替换成墓碑.
+//  第 1~9 关:   1 个坟墓(普通)
+//  第 10~19 关: 2 个坟墓(1 普通 + 1 路障), 两墓不同行
+//  第 20 关起:  3 个坟墓(2 路障 + 1 铁桶), 三墓不同行
+void Challenge::IZombiePlaceGraveStones()
+{
+	int aLevel = mSurvivalStage + 1;
+	int aGraveCount = 0;
+	ZombieType aGraveTypes[3];
+	if (aLevel >= 20)
+	{
+		aGraveCount = 3;
+		aGraveTypes[0] = ZOMBIE_TRAFFIC_CONE;
+		aGraveTypes[1] = ZOMBIE_TRAFFIC_CONE;
+		aGraveTypes[2] = ZOMBIE_PAIL;
+	}
+	else if (aLevel >= 10)
+	{
+		aGraveCount = 2;
+		aGraveTypes[0] = ZOMBIE_NORMAL;
+		aGraveTypes[1] = ZOMBIE_TRAFFIC_CONE;
+	}
+	else
+	{
+		aGraveCount = 1;
+		aGraveTypes[0] = ZOMBIE_NORMAL;
+	}
+
+	// 让新墓碑从地里长出来(UpdateGridItems 里按 mEnableGraveStones 递增 counter).
+	mBoard->mEnableGraveStones = true;
+	bool aRowUsed[MAX_GRID_SIZE_Y] = { false };
+
+	for (int aGraveIndex = 0; aGraveIndex < aGraveCount; aGraveIndex++)
+	{
+		Plant* aCandidates[MAX_GRID_SIZE_X * MAX_GRID_SIZE_Y];
+		int aCandidateCount = 0;
+
+		// 2026-12-11 用户要求: 墓碑只能生成在植物的第 1~3 列(不含脑子列), 绝不越界到第 4 列.
+		// 若 1~3 列里凑不出 "不同行" 的足够目标, 宁可少生成墓碑, 也不能放宽列范围.
+		aCandidateCount = 0;
+		Plant* aPlant = nullptr;
+		while (mBoard->IteratePlants(aPlant))
+		{
+			if (aPlant->mDead || aPlant->NotOnGround())
+				continue;
+			int aCol = aPlant->mPlantCol;
+			int aRow = aPlant->mRow;
+			if (aRow < 0 || aRow >= MAX_GRID_SIZE_Y || aRowUsed[aRow])
+				continue;
+			// 第 0 行(最上排)不放墓碑: 路障/铁桶头饰会画到顶部卡槽 UI 上面, 观感像贴图错误.
+			if (aRow < 1)
+				continue;
+			// 第 0 列是 IZE 的脑子列, 不放墓碑; 只允许植物的第 1~3 列.
+			if (aCol < 1 || aCol > 3)
+				continue;
+			if (aPlant->mSeedType == SEED_SUNFLOWER || aPlant->mSeedType == SEED_NONE)
+				continue;
+			aCandidates[aCandidateCount++] = aPlant;
+		}
+
+		if (aCandidateCount == 0)
+			break;
+
+		Plant* aTarget = aCandidates[Rand(aCandidateCount)];
+		int aCol = aTarget->mPlantCol;
+		int aRow = aTarget->mRow;
+		aRowUsed[aRow] = true;
+
+		// 移除该格上的植物(和 GraveDangerSpawnGraveAt 一致: 同格植物全部 Die).
+		Plant* aRemovePlant = nullptr;
+		while (mBoard->IteratePlants(aRemovePlant))
+		{
+			if (!aRemovePlant->mDead && aRemovePlant->mPlantCol == aCol && aRemovePlant->mRow == aRow)
+				aRemovePlant->Die();
+		}
+
+		GridItem* aGraveStone = mBoard->AddAGraveStone(aCol, aRow);
+		if (aGraveStone != nullptr)
+		{
+			aGraveStone->mZombieType = aGraveTypes[aGraveIndex];
+			// 墓碑视为"植物": 血量 = 普通植物 300 x 2.
+			aGraveStone->GraveStoneSetHealth(GridItem::GRAVE_STONE_MAX_HEALTH);
+			// 玩家要求"墓碑生成后 1s 内出第一只僵尸": 墓碑从 30% 开始升(约 0.7s 升满), 升起后再 0~0.2s 出第一只.
+			aGraveStone->mGridItemCounter = 30;
+			aGraveStone->mSunCount = RandRangeInt(I_ZOMBIE_GRAVE_FIRST_SPAWN_MIN, I_ZOMBIE_GRAVE_FIRST_SPAWN_MAX);
+			aGraveStone->AddGraveStoneParticles();
+		}
+	}
+}
+
+void Challenge::IZombieUpdateGraveStones()
+{
+	// 过关结算/奖励阶段/淡出过程中不再继续生成.
+	if (mBoard->HasLevelAwardDropped())
+		return;
+
+	GridItem* aGridItem = nullptr;
+	while (mBoard->IterateGridItems(aGridItem))
+	{
+		if (aGridItem->mDead || aGridItem->mGridItemType != GRIDITEM_GRAVESTONE)
+			continue;
+		// 被啃食/摧毁中的墓碑(或已经不算墓碑)不再生成僵尸.
+		if (aGridItem->mGridItemState != GRIDITEM_STATE_NORMAL || !aGridItem->GraveStoneIsIntact())
+			continue;
+		if (aGridItem->mZombieType != ZOMBIE_NORMAL && aGridItem->mZombieType != ZOMBIE_TRAFFIC_CONE &&
+			aGridItem->mZombieType != ZOMBIE_PAIL)
+			continue;
+		// 墓碑还没完全升出地面时先不倒计时; 升好后按 mSunCount 倒计时(第一只 0~0.2s, 之后 10~15s).
+		if (aGridItem->mGridItemCounter < 100)
+			continue;
+
+		aGridItem->mSunCount--;
+		if (aGridItem->mSunCount > 0)
+			continue;
+
+		aGridItem->mSunCount = RandRangeInt(I_ZOMBIE_GRAVE_SPAWN_MIN, I_ZOMBIE_GRAVE_SPAWN_MAX);
+
+		Zombie* aZombie = mBoard->AddZombieInRow(aGridItem->mZombieType, aGridItem->mGridY, 0);
+		if (aZombie == nullptr)
+			continue;
+
+		aZombie->RiseFromGrave(aGridItem->mGridX, aGridItem->mGridY);
+		// 与原版魅惑菇一致: 出生即被魅惑(紫色), 从墓碑里爬出来之后向右走攻击玩家放下的僵尸.
+		aZombie->StartMindControlled();
+	}
+}
+
 //0x42B290
 void Challenge::IZombieStart()
 {
+	// 坟墓模式: 过场 StartLevelIntro 会把 mEnableGraveStones 重置为 false, 关卡正式开始后再打开,
+	// 让墓碑从地里升出来; 后续关卡在 IZombiePlaceGraveStones 里已经设置好.
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+	{
+		mBoard->mEnableGraveStones = true;
+	}
+
+	// 2026-12-11 用户要求: 坟墓模式卡槽按价格升序. 关卡初始化阶段可能因模式/价格表尚未就绪
+	// 导致卡槽顺序不是严格升序, 这里在关卡正式开始(此时价格表/模式已确定)再稳定排序一次.
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE && mBoard != nullptr && mBoard->mSeedBank != nullptr)
+	{
+		SeedBank* aBank = mBoard->mSeedBank;
+		// 排序用的"当前价格"如果被修改器的免费用卡/随意放置等作弊位清零, 会导致所有卡片同价、排序失效;
+		// 排序期间临时清掉免费用卡位, 按真实价格排, 排完立刻恢复.
+		unsigned int anOldFlags = gPvzToolkitBridge.flags;
+		gPvzToolkitBridge.flags &= ~(unsigned int)TK_CHEAT_FREE_PLANT;
+		for (int i = 1; i < aBank->mNumPackets; i++)
+		{
+			SeedType aKeyType = aBank->mSeedPackets[i].mPacketType;
+			SeedType aKeyImitater = aBank->mSeedPackets[i].mImitaterType;
+			int aKeyCost = mBoard->GetCurrentPlantCost(aKeyType, aKeyImitater);
+			int j = i - 1;
+			while (j >= 0 &&
+				mBoard->GetCurrentPlantCost(aBank->mSeedPackets[j].mPacketType, aBank->mSeedPackets[j].mImitaterType) > aKeyCost)
+			{
+				aBank->mSeedPackets[j + 1].mPacketType = aBank->mSeedPackets[j].mPacketType;
+				aBank->mSeedPackets[j + 1].mImitaterType = aBank->mSeedPackets[j].mImitaterType;
+				j--;
+			}
+			aBank->mSeedPackets[j + 1].mPacketType = aKeyType;
+			aBank->mSeedPackets[j + 1].mImitaterType = aKeyImitater;
+		}
+		gPvzToolkitBridge.flags = anOldFlags;
+	}
+
 	mBoard->DisplayAdvice(_S("[ADVICE_I_ZOMBIE_EAT_ALL_BRAINS]"), MESSAGE_STYLE_HINT_FAST, ADVICE_I_ZOMBIE_EAT_ALL_BRAINS);
 }
 
@@ -6401,6 +6638,12 @@ void Challenge::IZombieUpdate()
 				mBoard->mIceMinX[aRow] = BOARD_ICE_START;
 			}
 		}
+	}
+
+	// 2026-12-11 坟墓模式: 墓碑每 7~10 秒生成一只对应类型的魅惑僵尸.
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+	{
+		IZombieUpdateGraveStones();
 	}
 
 	int aSunMoney = mBoard->mSunMoney + mBoard->CountSunBeingCollected();

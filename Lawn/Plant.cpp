@@ -114,7 +114,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
     {
         aPlantZombieModeCosts[(int)SEED_SNOWPEA] = 175;
         aPlantZombieModeCosts[(int)SEED_REPEATER] = 200;
-        aPlantZombieModeCosts[(int)SEED_FUMESHROOM] = 75;
+        aPlantZombieModeCosts[(int)SEED_FUMESHROOM] = 100;
         aPlantZombieModeCosts[(int)SEED_THREEPEATER] = 325;
         aPlantZombieModeCosts[(int)SEED_KERNELPULT] = 100;
         aPlantZombieModeCosts[(int)SEED_UMBRELLA] = 100;
@@ -130,7 +130,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
         aPlantZombieModeCosts[(int)SEED_MAGNETSHROOM] = 200;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_PEA_HEAD] = 50;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_SQUASH_HEAD] = 50;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = aPlantZombieModeCosts[(int)SEED_FUMESHROOM];
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_GATLING_HEAD] = 100;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_CABBAGEPULT_HEAD] = 75;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_KERNELPULT_HEAD] = 75;
@@ -5680,6 +5680,14 @@ void Plant::DrawSeedType(Graphics* g, SeedType theSeedType, SeedType theImitater
     DrawVariation aDrawVariation = theDrawVariation;
     DrawFilterVariation aFilterVaration = DrawFilterVariation::FILTERVARIATION_NONE;
 
+    // 2026-12-11 坟墓模式: 卡槽里的"气球僵尸"卡改成"墓碑吞噬者", 卡面/光标/预览都画墓碑吞噬者(植物).
+    if (gLawnApp != nullptr && gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+        theSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+    {
+        aSeedType = SeedType::SEED_GRAVEBUSTER;
+        theAsZombie = false; // Otherwise IZE maps Grave Buster to the snorkel zombie.
+    }
+
     if (theSeedType == SeedType::SEED_IMITATER && theImitaterType != SeedType::SEED_NONE)
     {
         aSeedType = theImitaterType;
@@ -7034,6 +7042,13 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
             return 225;
         if (theSeedType == SeedType::SEED_ZOMBIE_NORMAL)
             return 50;
+    }
+
+    // 2026-12-11 坟墓模式: 原气球僵尸卡改成"墓碑吞噬者"(一次性吃掉一个墓碑), 价格 150 阳光.
+    if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+        theSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+    {
+        return 150;
     }
 
     if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&

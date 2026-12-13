@@ -193,6 +193,8 @@ public:
     /*inline*/ int          ScaryPotterCountSunInPot(GridItem* theScaryPot);
     int                     ScaryPotterCountPots();
     void                    IZombieInitLevel();
+    void                    IZombiePlaceGraveStones();
+    void                    IZombieUpdateGraveStones();
     static int              IZombieGetWinningScore(GameMode theGameMode);
     void                    IZombiePlaceExtraPlants(int theTargetPlantCount);
     void                    DrawRain(Graphics* g);
