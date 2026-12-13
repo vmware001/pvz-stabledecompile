@@ -24,18 +24,28 @@ int WINAPI WinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance, _
 	gHInstance = hInstance;
 
 #if defined(_SHOW_OUTPUT_CONSOLE)
-    AllocConsole();
+    // 测试用: PVZ_NO_CONSOLE=1 时不创建调试控制台窗口(便于无人值守静默测试, 不弹出任何窗口);
+    // 此时 stdout/stderr 保持启动方重定向的句柄, TodTrace/断言文本可以直接写进文件.
+    {
+        char aNoConsole[8] = {0};
+        bool aSuppressConsole = GetEnvironmentVariableA("PVZ_NO_CONSOLE", aNoConsole, sizeof(aNoConsole)) > 0
+            && aNoConsole[0] == '1';
+        if (!aSuppressConsole)
+        {
+            AllocConsole();
 
-    FILE* dummy;
-    freopen_s(&dummy, "CONIN$", "r", stdin);
-    freopen_s(&dummy, "CONOUT$", "w", stdout);
-    freopen_s(&dummy, "CONOUT$", "w", stderr);
+            FILE* dummy;
+            freopen_s(&dummy, "CONIN$", "r", stdin);
+            freopen_s(&dummy, "CONOUT$", "w", stdout);
+            freopen_s(&dummy, "CONOUT$", "w", stderr);
 
-    HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
-    DWORD prevMode;
-    GetConsoleMode(hInput, &prevMode);
+            HANDLE hInput = GetStdHandle(STD_INPUT_HANDLE);
+            DWORD prevMode;
+            GetConsoleMode(hInput, &prevMode);
 
-	SetConsoleMode(hInput, (prevMode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS | ENABLE_INSERT_MODE | ENABLE_PROCESSED_INPUT);
+            SetConsoleMode(hInput, (prevMode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS | ENABLE_INSERT_MODE | ENABLE_PROCESSED_INPUT);
+        }
+    }
 #endif
 
 	TodStringListSetColors(gLawnStringFormats, gLawnStringFormatCount);

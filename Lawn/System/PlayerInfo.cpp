@@ -52,7 +52,9 @@ void PlayerInfo::SyncDetails(DataSync& theSync)
 	SafeSync(theSync.SyncLong(mLevel));
 	SafeSync(theSync.SyncLong(mCoins));
 	SafeSync(theSync.SyncLong(mFinishedAdventure));
-	for (int i = 0; i < 100; i++)
+	constexpr int legacyRecords = 100;
+	static_assert(NUM_CHALLENGE_MODES <= sizeof(mChallengeRecords) / sizeof(mChallengeRecords[0]));
+	for (int i = 0; i < legacyRecords; i++)
 	{
 		SafeSync(theSync.SyncLong(mChallengeRecords[i]));
 	}
@@ -108,6 +110,21 @@ void PlayerInfo::SyncDetails(DataSync& theSync)
 #endif
 	SafeSync(theSync.SyncBool(mDidRIPMode));
 	SafeSync(theSync.SyncLong(mRIPLevel));
+
+	// Keep the v12 prefix intact. Older profiles end here, with extra records reset to zero.
+	if (NUM_CHALLENGE_MODES > legacyRecords)
+	{
+		constexpr int tag = 0x31525A50; // PZR1
+		int marker = theSync.GetReader() ? 0 : tag;
+		SafeSync(theSync.SyncLong(marker));
+		if (marker == tag)
+		{
+			for (int i = legacyRecords; i < NUM_CHALLENGE_MODES; ++i)
+			{
+				SafeSync(theSync.SyncLong(mChallengeRecords[i]));
+			}
+		}
+	}
 }
 
 //0x469400

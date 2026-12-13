@@ -10,6 +10,7 @@
 #include "../../Sexy.TodLib/TodFoley.h"
 #include "../../Sexy.TodLib/TodCommon.h"
 #include "../../SexyAppFramework/Debug.h"
+#include "../../SexyAppFramework/Common.h"
 #include "../../Sexy.TodLib/TodStringFile.h"
 #include "../../SexyAppFramework/WidgetManager.h"
 #include "ImageScrollbar.h"
@@ -77,8 +78,8 @@ ChallengeDefinition gChallengeDefs[NUM_CHALLENGE_MODES] = {
 	{ GameMode::GAMEMODE_SCARY_POTTER_ENDLESS,                 10,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      4,  2,  _S("[SCARY_POTTER_ENDLESS]") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_1,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      4,  3,  _S("[I_ZOMBIE_1]") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_2,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      4,  4,  _S("[I_ZOMBIE_2]") },
-	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_3,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  1,  _S("[I_ZOMBIE_3]") },
-	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_4,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  2,  _S("[I_ZOMBIE_4]") },
+	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_3,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      5,  0,  _S("[I_ZOMBIE_3]") },
+	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_4,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      5,  1,  _S("[I_ZOMBIE_4]") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_5,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  3,  _S("[I_ZOMBIE_5]") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_6,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  4,  _S("[I_ZOMBIE_6]") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_7,                    11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      2,  0,  _S("[I_ZOMBIE_7]") },
@@ -108,7 +109,7 @@ ChallengeDefinition gChallengeDefs[NUM_CHALLENGE_MODES] = {
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED,              11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      0,  2,  _S("IZE Enhanced") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT,            11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      0,  4,  _S("IZE Pool Night") },
 	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT,            11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  0,  _S("IZE Roof Night") },
-	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES,         11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  1,  _S("IZE Plant Zombies") },
+	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES,          0,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  1,  _S("IZE Plant Zombies") },
 #ifdef _MOBILE_MINIGAMES
 	{ GameMode::GAMEMODE_CHALLENGE_VASEBREAKER,				   10,  ChallengePage::CHALLENGE_PAGE_LIMBO_CHALLENGE,       3,  2,  _S("[VASE_BREAKER]") },
 	{ GameMode::GAMEMODE_CHALLENGE_BUTTERED_POPCORN,		   10,  ChallengePage::CHALLENGE_PAGE_LIMBO_CHALLENGE,       3,  3,  _S("[BUTTERED_POPCORN]") },
@@ -122,6 +123,8 @@ ChallengeDefinition gChallengeDefs[NUM_CHALLENGE_MODES] = {
 #ifdef _CONSOLE_MINIGAMES
 	{ GameMode::GAMEMODE_CHALLENGE_HEAVY_WEAPON,			   10,  ChallengePage::CHALLENGE_PAGE_LIMBO_CHALLENGE,       4,  3,  _S("[HEAVY_WEAPON]") },
 #endif
+	// 2026-12-11 新增「坟墓模式」: 黑夜草坪 IZE 变体, 植物生成同满花, 墓碑周期生成魅惑僵尸.
+	{ GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE,                 11,  ChallengePage::CHALLENGE_PAGE_PUZZLE,      1,  2,  _S("IZE Grave Mode") },
 };
 
 //0x42DAE0
@@ -305,7 +308,8 @@ bool ChallengeScreen::IsIZombieLevel(GameMode theGameMode)
 	return (theGameMode >= GAMEMODE_PUZZLE_I_ZOMBIE_1 && theGameMode <= GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS) ||
 		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES;
+		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES ||
+		theGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE;
 }
 
 //0x42E3C0
@@ -388,12 +392,15 @@ int ChallengeScreen::MoreTrophiesNeeded(int theChallengeIndex)
 		{
 			if (aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
 				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT ||
-				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT || aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES ||
+				aDef.mChallengeMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
 				return 0;
 			int aLevelsCompleted = 0;
 			for (ChallengeDefinition& aIZDef : gChallengeDefs)
 			{
-				if (IsIZombieLevel(aIZDef.mChallengeMode) && mApp->HasBeatenChallenge(aIZDef.mChallengeMode))
+				if (aIZDef.mChallengeMode >= GAMEMODE_PUZZLE_I_ZOMBIE_1 &&
+					aIZDef.mChallengeMode <= GAMEMODE_PUZZLE_I_ZOMBIE_ENDLESS &&
+					mApp->HasBeatenChallenge(aIZDef.mChallengeMode))
 				{
 					aLevelsCompleted++;
 				}
@@ -609,12 +616,20 @@ void ChallengeScreen::DrawButton(Graphics* g, int theChallengeIndex)
 			}
 			else if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED ||
 			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED ||
-			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+			         aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
 			{
 				aIconImage = Sexy::IMAGE_SURVIVAL_THUMBNAILS;
 				aIconIndex = 1;
 			}
 			g->DrawImageCel(aIconImage, aPosX + 13, aPosY + 4, aIconIndex);
+			if (aDef.mChallengeMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+			{
+				// Cover the night thumbnail's zombie with the same stone used on the lawn.
+				float scale = 68.0f / IMAGE_TOMBSTONES->GetCelHeight();
+				float center = aPosX + 13.0f + aIconImage->GetCelWidth() * 0.5f;
+				TodDrawImageCelScaledF(g, IMAGE_TOMBSTONES, center - IMAGE_TOMBSTONES->GetCelWidth() * scale * 0.5f,
+					aPosY + 3.0f, 0, 2, scale, scale);
+			}
 
 			// ============================================================================================
 			// ▲ 绘制小游戏按钮边框
@@ -923,6 +938,7 @@ void ChallengeScreen::ButtonDepress(int theId)
 	{
 		mApp->KillChallengeScreen();
 		mApp->DoBackToMain();
+		return;
 	}
 
 	int aChallengeMode = theId - ChallengeScreen::ChallengeScreen_Mode;
@@ -930,6 +946,7 @@ void ChallengeScreen::ButtonDepress(int theId)
 	{
 		mApp->KillChallengeScreen();
 		mApp->PreNewGame((GameMode)(aChallengeMode + 1), true);
+		return;
 	}
 
 	int aPageIndex = theId - ChallengeScreen::ChallengeScreen_Page;
@@ -1048,10 +1065,19 @@ void ChallengeScreen::UpdateScrollRange()
 
 		if (aButton->mVisible)
 		{
-			totalHeight = max(aButton->mY + aButton->mHeight, totalHeight);
+			int aRow = aDefinition.mRow;
+			if (aDefinition.mPage == CHALLENGE_PAGE_LIMBO_CHALLENGE &&
+				aDefinition.mChallengeMode >= GameMode::GAMEMODE_CHALLENGE_HIGH_GRAVITY && aDefinition.mCol == 0)
+			{
+				aRow--;
+			}
+			bool aCompact = aDefinition.mPage == CHALLENGE_PAGE_CHALLENGE ||
+				aDefinition.mPage == CHALLENGE_PAGE_LIMBO_CHALLENGE || aDefinition.mPage == CHALLENGE_PAGE_PUZZLE;
+			int aBottom = (aCompact ? 93 + aRow * 119 : 125 + aRow * 145) + aButton->mHeight;
+			totalHeight = max((float)aBottom, totalHeight);
 		}
 	}
 
-	mScrollbar->SetScrollRange(totalHeight - mScrollbar->mY - mScrollbar->mHeight - 5);
+	mScrollbar->SetScrollRange(max(0.0f, totalHeight - mScrollbar->mViewRect.mY - mScrollbar->mViewRect.mHeight + 5.0f));
 	mScrollbar->mDisabled = mScrollbar->mScrollRange <= 0.0f;
 }

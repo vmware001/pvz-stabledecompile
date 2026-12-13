@@ -56,6 +56,15 @@ public:
 	void					DrawGraveStone(Sexy::Graphics* g);
 	void					GridItemDie();
 	void					AddGraveStoneParticles();
+	// 2026-12-11 坟墓模式: 墓碑按"植物"处理(可被啃食/子弹打), 血量存在 mSeedType(墓碑本来不用该字段),
+	// 不改变 GridItem 结构体大小, 存档格式保持兼容.
+	static const int		GRAVE_STONE_MAX_HEALTH = 600;   // 普通植物 300 的 2 倍
+	int						GraveStoneGetHealth();
+	void					GraveStoneSetHealth(int theHealth);
+	void					GraveStoneDamage(int theDamage);
+	bool					GraveStoneIsIntact();
+	void					GraveStoneStartEaten(bool theWithGraveBusterReanim);
+	void					BreakGraveStone(bool theShatter = false, bool theVehicleImpact = false);
 	void					DrawGridItem(Sexy::Graphics* g);
 	void					DrawGridItemOverlay(Sexy::Graphics* g);
 	void					OpenPortal();

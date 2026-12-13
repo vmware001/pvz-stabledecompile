@@ -1,6 +1,7 @@
 #include "Board.h"
 #include "Plant.h"
 #include "Zombie.h"
+#include "GridItem.h"
 #include "Cutscene.h"
 #include "Projectile.h"
 #include "../LawnApp.h"
@@ -445,8 +446,6 @@ Plant* Projectile::FindCollisionTargetPlant()
 {
 	Rect aProjectileRect = GetProjectileRect();
 	bool aIsPlantZombieStarProjectile = IsPlantZombieStarProjectile(this);
-	bool aIsStarProjectile = mProjectileType == ProjectileType::PROJECTILE_STAR ||
-		mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
 	if (aIsPlantZombieStarProjectile)
 	{
 		// UpdateNormalMotion 在 CheckForCollision 之后才同步 mX/mY；星标跨行时必须使用本帧位置，
@@ -458,18 +457,8 @@ Plant* Projectile::FindCollisionTargetPlant()
 	Plant* aPlant = nullptr;
 	while (mBoard->IteratePlants(aPlant))
 	{
-		if (aPlant->mBurnedCounter != -1)
-			continue;
-
-		if (aIsPlantZombieStarProjectile)
-		{
-			// GetRectOverlap 只计算 X 轴重叠，Y 轴完全依靠行号过滤。
-			// 僵尸杨桃的 mRow 已按星标中心逐帧更新，因此只能命中当前这一行；
-			// 不能像植物杨桃打僵尸那样放宽到相邻行，否则斜线/直线都会伤害列表末尾的其他行植物。
-			if (aPlant->mRow != mRow)
-				continue;
-		}
-		else if (aPlant->mRow != mRow && (!aIsStarProjectile || abs(aPlant->mRow - mRow) > 1))
+		// 2026-12-12 用户要求: 回滚到 1.50 —— 所有子弹(含植物杨桃星)只命中同一行的植物.
+		if (aPlant->mRow != mRow || aPlant->mBurnedCounter != -1)
 			continue;
 
 		if (IsZombieStraightPlantProjectile(mProjectileType))
@@ -609,11 +598,10 @@ Zombie* Projectile::FindCollisionTarget()
 		}
 #endif
 
-		bool aIsStarProjectile = mProjectileType == ProjectileType::PROJECTILE_STAR ||
-			mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR;
-		bool aRowMatches = aZombie->mRow == mRow ||
-			(aIsStarProjectile && !aTracksPlantZombieOwner && abs(aZombie->mRow - mRow) <= 1);
-		if ((aZombie->mZombieType == ZombieType::ZOMBIE_BOSS || aRowMatches) && isEffected)
+		// 2026-12-12 用户要求: 星标子弹(植物杨桃和僵尸杨桃)都回滚到 1.50 的判定 ——
+		// 只命中与子弹当前所在行相同的僵尸, 不再放宽到上下相邻行.
+		// 之前放宽 ±1 行是为了跨行时不漏判, 但配合高判定框会让正上/正下一格的目标被多颗星同时命中.
+		if ((aZombie->mZombieType == ZombieType::ZOMBIE_BOSS || aZombie->mRow == mRow) && isEffected)
 		{
 			if (aProjectileOwner == nullptr && IsZombieStraightPlantProjectile(mProjectileType) && !aZombie->mMindControlled)
 			{
@@ -709,9 +697,9 @@ void Projectile::CheckForCollision()
 		}
 
 		Plant* aPlant = FindCollisionTargetPlant();
-		if (aPlant)
-		{
-			const ProjectileDefinition& aProjectileDef = GetProjectileDef();
+        if (aPlant)
+        {
+            const ProjectileDefinition& aProjectileDef = GetProjectileDef();
 			IZEPlantDropSunOnRangedDamage(mBoard, aPlant, aProjectileDef.mDamage);
 			aPlant->mPlantHealth -= aProjectileDef.mDamage;
 			aPlant->mEatenFlashCountdown = max(aPlant->mEatenFlashCountdown, 25);
@@ -740,10 +728,49 @@ void Projectile::CheckForCollision()
 					aParticle->OverrideExtraAdditiveDraw(nullptr, true);
 				}
 			}
-			Die();
-		}
-		return;
-	}
+            Die();
+        }
+
+        // 2026-12-11 坟墓模式: 墓碑视为植物, 僵尸侧直射子弹(如机枪僵尸的豌豆)可以命中墓碑并扣血.
+        if (mApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+        {
+            GridItem* aGraveStone = nullptr;
+            Rect aProjectileRect = GetProjectileRect();
+            GridItem* aGridItem = nullptr;
+            while (mBoard->IterateGridItems(aGridItem))
+            {
+                if (aGridItem->mDead || aGridItem->mGridItemType != GridItemType::GRIDITEM_GRAVESTONE ||
+                    aGridItem->mGridY != mRow || !aGridItem->GraveStoneIsIntact())
+                    continue;
+                Rect aGraveRect = mBoard->GetGraveStoneRect(aGridItem);
+                if (GetRectOverlap(aProjectileRect, aGraveRect) > 8)
+                {
+                    aGraveStone = aGridItem;
+                    break;
+                }
+            }
+
+            if (aGraveStone != nullptr)
+            {
+                const ProjectileDefinition& aProjectileDef = GetProjectileDef();
+                aGraveStone->GraveStoneDamage(aProjectileDef.mDamage);
+                mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
+
+                ParticleEffect aEffect = ParticleEffect::PARTICLE_PEA_SPLAT;
+                if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_SNOW_PEA)
+                    aEffect = ParticleEffect::PARTICLE_SNOWPEA_SPLAT;
+                else if (mProjectileType == ProjectileType::PROJECTILE_ZOMBIE_STAR)
+                    aEffect = ParticleEffect::PARTICLE_STAR_SPLAT;
+                TodParticleSystem* aParticle = mApp->AddTodParticle(mPosX - 3.0f, mPosY + 17.0f, mRenderOrder + 1, aEffect);
+                if (aParticle)
+                {
+                    aParticle->OverrideColor(nullptr, mOverrideColor);
+                }
+                Die();
+            }
+        }
+        return;
+    }
 
 	if (TryBlockPlantLobbedProjectile(this))
 		return;
@@ -1146,7 +1173,8 @@ void Projectile::UpdateLobMotion()
 		{
 			if (aUmbrellaPlant->mState == PlantState::STATE_UMBRELLA_REFLECTING)
 			{
-				aUmbrellaPlant->DoSpecial();  // 收伞中再次受击时也要立即反向回放，不改变原阻挡结果
+				if (mApp->IsCustomIZombieLevel())
+					aUmbrellaPlant->DoSpecial();  // 收伞中再次受击时立即反向回放
 				mApp->PlayFoley(FoleyType::FOLEY_SPLAT);
 				int aRenderPosition = Board::MakeRenderOrder(RenderLayer::RENDER_LAYER_TOP, 0, 1);
 				mApp->AddTodParticle(mPosX + 20.0f, mPosY + 20.0f, aRenderPosition, ParticleEffect::PARTICLE_UMBRELLA_REFLECT);

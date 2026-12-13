@@ -472,11 +472,49 @@ void Board::ResetFPSStats()
 	mIntervalDrawCountStart = 1;
 }
 
+// Use the mode's price table even when free planting makes GetCost return zero.
+// A saved SeedBank includes the old order. Move card state but keep slot geometry.
+static void SortPlantZombiePackets(SeedBank& bank, CursorObject* cursor)
+{
+	const int* costs = GetIZombiePlantCosts(GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES);
+	for (int i = 0; i < bank.mNumPackets; ++i)
+	{
+		SeedType type = bank.mSeedPackets[i].mPacketType;
+		if (type < SEED_ZOMBIE_PEA_HEAD || type > SEED_ZOMBIE_THREEPEATER_HEAD)
+			return; // Preserve custom banks.
+	}
+	for (int i = 1; i < bank.mNumPackets; ++i)
+	{
+		for (int j = i; j > 0; --j)
+		{
+			SeedPacket& left = bank.mSeedPackets[j - 1];
+			SeedPacket& right = bank.mSeedPackets[j];
+			if (costs[left.mPacketType] <= costs[right.mPacketType])
+				break;
+			std::swap(left.mPacketType, right.mPacketType);
+			std::swap(left.mImitaterType, right.mImitaterType);
+			std::swap(left.mRefreshCounter, right.mRefreshCounter);
+			std::swap(left.mRefreshTime, right.mRefreshTime);
+			std::swap(left.mActive, right.mActive);
+			std::swap(left.mRefreshing, right.mRefreshing);
+			std::swap(left.mTimesUsed, right.mTimesUsed);
+			if (cursor && cursor->mCursorType == CURSOR_TYPE_PLANT_FROM_BANK)
+			{
+				if (cursor->mSeedBankIndex == j) --cursor->mSeedBankIndex;
+				else if (cursor->mSeedBankIndex == j - 1) ++cursor->mSeedBankIndex;
+			}
+		}
+	}
+}
+
 //0x408DE0
 bool Board::LoadGame(const SexyString& theFileName)
 {
 	if (!LawnLoadGame(this, theFileName))
 		return false;
+
+	if (mApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
+		SortPlantZombiePackets(*mSeedBank, mCursorObject);
 
 	LoadBackgroundImages();
 	mApp->ClearUpdateBacklog();
@@ -609,6 +647,20 @@ GridItem* Board::AddAGraveStone(int theGridX, int theGridY)
 	aGraveStone->mGridX = theGridX;
 	aGraveStone->mGridY = theGridY;
 	return aGraveStone;
+}
+
+// 2026-12-11 坟墓模式: 墓碑的碰撞/渲染矩形(与 GridItem::DrawGraveStone 的绘制位置一致),
+// 供僵尸啃食/巨人冰车判定/僵尸子弹命中坟墓使用.
+Rect Board::GetGraveStoneRect(GridItem* theGraveStone)
+{
+	int aCelWidth = IMAGE_TOMBSTONES->GetCelWidth();
+	int aCelHeight = IMAGE_TOMBSTONES->GetCelHeight();
+	int aOffsetX = mGridCelOffset[theGraveStone->mGridX][theGraveStone->mGridY][0];
+	int aOffsetY = mGridCelOffset[theGraveStone->mGridX][theGraveStone->mGridY][1];
+	return Rect(
+		GridToPixelX(theGraveStone->mGridX, theGraveStone->mGridY) + aOffsetX - 4,
+		GridToPixelY(theGraveStone->mGridX, theGraveStone->mGridY) + aOffsetY - 9,
+		aCelWidth, aCelHeight);
 }
 
 //0x408FC0
@@ -1163,6 +1215,7 @@ void Board::PickBackground()
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED:
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED:
 	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES:
+	case GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE:
 #ifdef _MOBILE_MINIGAMES
 	case GameMode::GAMEMODE_CHALLENGE_VASEBREAKER:
 #endif
@@ -1902,10 +1955,10 @@ void Board::InitLevel()
 	{
 		TOD_ASSERT(mSeedBank->mNumPackets == 16);
 		// 16 张独立植物僵尸卡(10 新 + 原版 6), 不再复用植物 SeedType.
-		SeedType aPlantZombiePackets[16] = {
+		const SeedType aPlantZombiePackets[16] = {
 			SeedType::SEED_ZOMBIE_PEA_HEAD,         // 50  豌豆射手僵尸
 			SeedType::SEED_ZOMBIE_SQUASH_HEAD,      // 50  窝瓜僵尸
-			SeedType::SEED_ZOMBIE_FUMESHROOM_HEAD,  // 75  大喷菇僵尸(新)
+			SeedType::SEED_ZOMBIE_FUMESHROOM_HEAD,  // 100 大喷菇僵尸(新)
 			SeedType::SEED_ZOMBIE_GATLING_HEAD,     // 100 机枪豌豆僵尸
 			SeedType::SEED_ZOMBIE_CABBAGEPULT_HEAD, // 75  卷心菜投手僵尸(新)
 			SeedType::SEED_ZOMBIE_KERNELPULT_HEAD,  // 75  玉米投手僵尸(新)
@@ -1920,21 +1973,9 @@ void Board::InitLevel()
 			SeedType::SEED_ZOMBIE_MELONPULT_HEAD,   // 150 西瓜投手僵尸(新)
 			SeedType::SEED_ZOMBIE_THREEPEATER_HEAD, // 100 三线射手僵尸(新)
 		};
-		// 按当前模式实际价格稳定升序，同价保持上面的原始卡槽顺序。
-		for (int i = 1; i < 16; i++)
-		{
-			SeedType aKey = aPlantZombiePackets[i];
-			int aKeyCost = Plant::GetCost(aKey);
-			int j = i - 1;
-			while (j >= 0 && Plant::GetCost(aPlantZombiePackets[j]) > aKeyCost)
-			{
-				aPlantZombiePackets[j + 1] = aPlantZombiePackets[j];
-				j--;
-			}
-			aPlantZombiePackets[j + 1] = aKey;
-		}
 		for (int i = 0; i < 16; i++)
 			mSeedBank->mSeedPackets[i].SetPacketType(aPlantZombiePackets[i]);
+		SortPlantZombiePackets(*mSeedBank, nullptr);
 	}
 	else if (mApp->IsEndlessIZombie(aGameMode))
 	{
@@ -1966,6 +2007,10 @@ void Board::InitLevel()
 		};
 		for (size_t i = 0; i < LENGTH(aIZOtherPackets) && aIZPacketCount < 16; i++)
 			aIZPackets[aIZPacketCount++] = aIZOtherPackets[i];
+		// 2026-12-11: 排序用的"当前价格"如果被修改器免费用卡位清零, 会导致全部同价、排序不生效;
+		// 排序期间临时清掉免费用卡位, 排序后恢复.
+		unsigned int anOldFlags = gPvzToolkitBridge.flags;
+		gPvzToolkitBridge.flags &= ~(unsigned int)TK_CHEAT_FREE_PLANT;
 		for (int i = 1; i < aIZPacketCount; i++)
 		{
 			SeedType aKey = aIZPackets[i];
@@ -1978,6 +2023,7 @@ void Board::InitLevel()
 			}
 			aIZPackets[j + 1] = aKey;
 		}
+		gPvzToolkitBridge.flags = anOldFlags;
 		for (int i = 0; i < aIZPacketCount; i++)
 			mSeedBank->mSeedPackets[i].SetPacketType(aIZPackets[i]);
 	}
@@ -4254,6 +4300,12 @@ void Board::UpdateToolTip()
 	else if (aUseSeedType == SeedType::SEED_ZOMBIQUARIUM_TROPHY)
 	{
 		mToolTip->SetLabel(_S("[ZOMBIQUARIUM_TROPHY_TOOLTIP]"));
+	}
+	else if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+		aUseSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+	{
+		// 2026-12-11 坟墓模式: 气球僵尸卡被替换成"墓碑吞噬者".
+		mToolTip->SetLabel(Plant::GetNameString(SeedType::SEED_GRAVEBUSTER));
 	}
 	else if (aUseSeedType == SeedType::SEED_ZOMBIE_NORMAL)
 	{

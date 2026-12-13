@@ -328,6 +328,7 @@ public:
 	static /*inline*/ bool			IsEndlessScaryPotter(GameMode theGameMode);
 	/*inline*/ bool					IsSquirrelLevel();
 	/*inline*/ bool					IsIZombieLevel();
+	bool							IsCustomIZombieLevel();
 	/*inline*/ bool					CanShowZenGarden();
 	static SexyString				GetMoneyString(int theAmount);
 	bool							AdvanceCrazyDaveText();

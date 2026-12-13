@@ -486,6 +486,7 @@ public:
 	void							AddBossRenderItem(RenderItem* theRenderList, int& theCurRenderItem, Zombie* theBossZombie);
 	/*inline*/ GridItem*			GetCraterAt(int theGridX, int theGridY);
 	/*inline*/ GridItem*			GetGraveStoneAt(int theGridX, int theGridY);
+	Rect						GetGraveStoneRect(GridItem* theGraveStone);
 	/*inline*/ GridItem*			GetLadderAt(int theGridX, int theGridY);
 	/*inline*/ GridItem*			AddALadder(int theGridX, int theGridY);
 	/*inline*/ GridItem*			AddACrater(int theGridX, int theGridY);

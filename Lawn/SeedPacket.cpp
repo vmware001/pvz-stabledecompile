@@ -4,6 +4,7 @@
 #include "SeedPacket.h"
 #include "../LawnApp.h"
 #include "CursorObject.h"
+#include "System/ReanimationLawn.h"
 #include "../Resources.h"
 #include "MessageWidget.h"
 #include "../SexyAppFramework/Font.h"
@@ -193,8 +194,15 @@ void SeedPacket::Update()
 
 SeedType SeedPacketGetLayoutSeedType(SeedType theSeedType)
 {
-	if (theSeedType >= SEED_ZOMBIE_NORMAL && theSeedType <= SEED_ZOMBIE_THREEPEATER_HEAD)
-		return theSeedType;
+    // 2026-12-11 坟墓模式: 气球僵尸卡的位置改成"墓碑吞噬者"(植物)卡, 用植物卡的排版参数.
+    if (theSeedType == SEED_ZOMBIE_BALLOON && gLawnApp != nullptr &&
+        gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+    {
+        return SEED_GRAVEBUSTER;
+    }
+
+    if (theSeedType >= SEED_ZOMBIE_NORMAL && theSeedType <= SEED_ZOMBIE_THREEPEATER_HEAD)
+        return theSeedType;
 	if (!Challenge::IsZombieSeedType(theSeedType) && !Challenge::IsIZombiePlantSeed(theSeedType))
 		return theSeedType;
 
@@ -239,6 +247,23 @@ SeedType SeedPacketGetLayoutSeedType(SeedType theSeedType)
 //0x487380
 void SeedPacketDrawSeed(Graphics* g, float x, float y, SeedType theSeedType, SeedType theImitaterType, float theOffsetX, float theOffsetY, float theScale)
 {
+	// Center the 120x120 plant frame in the packet artwork area, above the cost.
+	if (theSeedType == SEED_ZOMBIE_BALLOON && gLawnApp &&
+		gLawnApp->mGameMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+	{
+		float sx = g->mScaleX, sy = g->mScaleY;
+		float scale = 0.46f / ReanimatorCacheGetDisplayScale();
+		g->PushState();
+		g->mScaleX *= scale;
+		g->mScaleY *= scale;
+		gLawnApp->mReanimatorCache->DrawCachedPlant(g,
+			x + (SEED_PACKET_WIDTH * 0.5f - 60.0f * 0.46f + 20.0f * scale) * sx,
+			y + (2.0f + 20.0f * scale) * sy,
+			SEED_GRAVEBUSTER, VARIATION_NORMAL, FILTERVARIATION_NONE, 0U);
+		g->PopState();
+		return;
+	}
+
 	Image* aImage = IMAGE_PACKET_PLANTS;
 	SeedType aSeedType = theSeedType;
 	if (theSeedType == SeedType::SEED_IMITATER && theImitaterType != SeedType::SEED_NONE)

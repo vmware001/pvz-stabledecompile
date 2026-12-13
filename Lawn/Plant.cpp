@@ -102,7 +102,7 @@ PlantDefinition gPlantDefs[SeedType::NUM_SEED_TYPES] = {  //0x69F2B0
 int gIZombiePlantCosts[33] = {
     50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
     75, 175, 125, 75, 125, 200, 125, 175, 100, 100, 150,
-    150, 250, 50, 1500, 50, 150, 125, 100, 75, 200, 300
+    150, 250, 50, 1500, 50, 150, 125, 100, 75, 175, 300
 };
 
 int* GetIZombiePlantCosts(GameMode theMode)
@@ -114,7 +114,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
     {
         aPlantZombieModeCosts[(int)SEED_SNOWPEA] = 175;
         aPlantZombieModeCosts[(int)SEED_REPEATER] = 200;
-        aPlantZombieModeCosts[(int)SEED_FUMESHROOM] = 75;
+        aPlantZombieModeCosts[(int)SEED_FUMESHROOM] = 100;
         aPlantZombieModeCosts[(int)SEED_THREEPEATER] = 325;
         aPlantZombieModeCosts[(int)SEED_KERNELPULT] = 100;
         aPlantZombieModeCosts[(int)SEED_UMBRELLA] = 100;
@@ -130,7 +130,7 @@ int* GetIZombiePlantCosts(GameMode theMode)
         aPlantZombieModeCosts[(int)SEED_MAGNETSHROOM] = 200;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_PEA_HEAD] = 50;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_SQUASH_HEAD] = 50;
-        aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = 75;
+        aPlantZombieModeCosts[(int)SEED_ZOMBIE_FUMESHROOM_HEAD] = aPlantZombieModeCosts[(int)SEED_FUMESHROOM];
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_GATLING_HEAD] = 100;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_CABBAGEPULT_HEAD] = 75;
         aPlantZombieModeCosts[(int)SEED_ZOMBIE_KERNELPULT_HEAD] = 75;
@@ -148,6 +148,14 @@ int* GetIZombiePlantCosts(GameMode theMode)
     }
     if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
         return aPlantZombieModeCosts;
+    // 满花和墓碑模式保留改版高坚果卡价，原版无尽使用基础表。
+    static int aCustomBaseCosts[33] = {
+        50, 50, 75, 75, 125, 75, 125, 175, 350, 50, 50,
+        75, 175, 125, 75, 125, 200, 125, 175, 100, 100, 150,
+        150, 250, 50, 1500, 50, 150, 125, 100, 75, 200, 300
+    };
+    if (theMode == GAMEMODE_PUZZLE_I_ZOMBIE_FULL_FLOWERS || theMode == GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE)
+        return aCustomBaseCosts;
     if (theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ENHANCED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_STRENGTHENED && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_POOL_NIGHT &&
         theMode != GAMEMODE_PUZZLE_I_ZOMBIE_ROOF_NIGHT && theMode != GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES)
         return gIZombiePlantCosts;
@@ -1819,7 +1827,8 @@ void Plant::UpdateScaredyShroom()
     {
         Rect aZombieRect = aZombie->GetZombieRect();
         int aDiffY = (aZombie->mZombieType == ZombieType::ZOMBIE_BOSS) ? 0 : (aZombie->mRow - mRow);
-        if (!aZombie->mMindControlled && !aZombie->IsDeadOrDying() && aDiffY <= 1 && aDiffY >= -1 && GetOvalRectOverlap(mX + 40, mY + 40.0f, 100, 120, aZombieRect))
+        int aScaredRangeX = mApp->IsCustomIZombieLevel() ? 100 : 80;
+        if (!aZombie->mMindControlled && !aZombie->IsDeadOrDying() && aDiffY <= 1 && aDiffY >= -1 && GetOvalRectOverlap(mX + 40, mY + 40.0f, aScaredRangeX, 120, aZombieRect))
         {
             aHasZombieNearby = true;
             break;
@@ -1963,7 +1972,7 @@ Zombie* Plant::FindSquashTarget()
         }
 
         // IZE: 地图左边缘啃脑子的僵尸只由第一列植物处置(同 FindTargetZombie 中的判定)
-        if (mPlantCol > 0 && aZombie->mIsEating && mApp->IsIZombieLevel() && aZombie->mPosX < 20.0f)
+        if (mPlantCol > 0 && aZombie->mIsEating && mApp->IsCustomIZombieLevel() && aZombie->mPosX < 20.0f)
         {
             continue;
         }
@@ -2232,7 +2241,8 @@ void UmbrellaReanimUpdateReverse(Reanimation* theReanim)
 
 void Plant::UpdateUmbrella()
 {
-    UmbrellaReanimUpdateReverse(mApp->ReanimationTryToGet(mBodyReanimID));
+    if (mApp->IsCustomIZombieLevel())
+        UmbrellaReanimUpdateReverse(mApp->ReanimationTryToGet(mBodyReanimID));
     if (mState == PlantState::STATE_UMBRELLA_TRIGGERED)
     {
         if (mStateCountdown == 0)
@@ -5680,6 +5690,14 @@ void Plant::DrawSeedType(Graphics* g, SeedType theSeedType, SeedType theImitater
     DrawVariation aDrawVariation = theDrawVariation;
     DrawFilterVariation aFilterVaration = DrawFilterVariation::FILTERVARIATION_NONE;
 
+    // 2026-12-11 坟墓模式: 卡槽里的"气球僵尸"卡改成"墓碑吞噬者", 卡面/光标/预览都画墓碑吞噬者(植物).
+    if (gLawnApp != nullptr && gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+        theSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+    {
+        aSeedType = SeedType::SEED_GRAVEBUSTER;
+        theAsZombie = false; // Otherwise IZE maps Grave Buster to the snorkel zombie.
+    }
+
     if (theSeedType == SeedType::SEED_IMITATER && theImitaterType != SeedType::SEED_NONE)
     {
         aSeedType = theImitaterType;
@@ -6096,7 +6114,7 @@ void Plant::DoSpecial()
     case SeedType::SEED_UMBRELLA:
     {
         Reanimation* aBodyReanim = mApp->ReanimationTryToGet(mBodyReanimID);
-        if (aBodyReanim != nullptr && aBodyReanim->IsAnimPlaying("anim_block"))
+        if (mApp->IsCustomIZombieLevel() && aBodyReanim != nullptr && aBodyReanim->IsAnimPlaying("anim_block"))
         {
             // 已撑开时命中不改变状态；收伞中命中则从当前进度反向回放到完全撑开。
             UmbrellaReanimStartOrReverse(aBodyReanim);
@@ -6824,7 +6842,7 @@ Zombie* Plant::FindTargetZombie(int theRow, PlantWeapon thePlantWeapon)
                 // 加上原版土豆雷向左扩展的 40px, 会让第二列及以后的土豆雷隔着整列白白引爆;
                 // 这种位置只允许最左一列土豆雷按基础射程处理 (脑子已被吃掉但僵尸仍在进食
                 // 动画时同样适用). 只限定土豆雷, 其他植物(裂荚射手等)的判定保持原版.
-                if (mPlantCol > 0 && aZombie->mIsEating && mApp->IsIZombieLevel() && aZombie->mPosX < 20.0f)
+                if (mPlantCol > 0 && aZombie->mIsEating && mApp->IsCustomIZombieLevel() && aZombie->mPosX < 20.0f)
                     continue;
 
                 if (mBoard->GetFlowerPotAt(mPlantCol, mRow) && aZombie->mZombiePhase == PHASE_DIGGER_TUNNELING)
@@ -6859,8 +6877,9 @@ Zombie* Plant::FindTargetZombie(int theRow, PlantWeapon thePlantWeapon)
 
             if ((mSeedType == SeedType::SEED_EXPLODE_O_NUT && aZombie->mZombiePhase == ZombiePhase::PHASE_POLEVAULTER_IN_VAULT) ||
                 (mSeedType == SeedType::SEED_TANGLEKELP && !aZombie->mInPool &&
-                    aZombie->mZombieType != ZombieType::ZOMBIE_GARGANTUAR &&
-                    aZombie->mZombieType != ZombieType::ZOMBIE_REDEYE_GARGANTUAR))   // 2026-12-08: 缠绕水草可秒杀巨人
+                    !(mApp->IsCustomIZombieLevel() &&
+                        (aZombie->mZombieType == ZombieType::ZOMBIE_GARGANTUAR ||
+                         aZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR))))
             {
                 continue;
             }
@@ -6883,7 +6902,7 @@ Zombie* Plant::FindTargetZombie(int theRow, PlantWeapon thePlantWeapon)
             }
             // 2026-12-08: 巨人判定框很大, 要求真正进入缠绕水草范围(重叠>=60px)才抓,
             // 避免视觉上巨人还没碰到水草就被拉下水
-            if (mSeedType == SeedType::SEED_TANGLEKELP &&
+            if (mApp->IsCustomIZombieLevel() && mSeedType == SeedType::SEED_TANGLEKELP &&
                 (aZombie->mZombieType == ZombieType::ZOMBIE_GARGANTUAR ||
                     aZombie->mZombieType == ZombieType::ZOMBIE_REDEYE_GARGANTUAR) &&
                 aOverlap < 60)
@@ -7036,6 +7055,13 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
             return 50;
     }
 
+    // 2026-12-11 坟墓模式: 原气球僵尸卡改成"墓碑吞噬者"(一次性吃掉一个墓碑), 价格 150 阳光.
+    if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_GRAVE &&
+        theSeedType == SeedType::SEED_ZOMBIE_BALLOON)
+    {
+        return 150;
+    }
+
     if (gLawnApp->mGameMode == GameMode::GAMEMODE_PUZZLE_I_ZOMBIE_PLANT_ZOMBIES &&
         ((theSeedType >= SeedType::SEED_PEASHOOTER && theSeedType <= SeedType::SEED_IMITATER) ||
          (theSeedType >= SeedType::SEED_ZOMBIE_PEA_HEAD && theSeedType <= SeedType::SEED_ZOMBIE_THREEPEATER_HEAD)))
@@ -7085,12 +7111,12 @@ int Plant::GetCost(SeedType theSeedType, SeedType theImitaterType)
     case SeedType::SEED_ZOMBIE_DIGGER:              return 125;
     case SeedType::SEED_ZOMBIE_BUNGEE:              return 100;
     case SeedType::SEED_ZOMBIE_FOOTBALL:            return 175;
-    case SeedType::SEED_ZOMBIE_BALLOON:             return 200;   // 2026-12-08 用户要求: 气球僵尸卡 200 阳光
+    case SeedType::SEED_ZOMBIE_BALLOON:             return gLawnApp->IsCustomIZombieLevel() ? 200 : 175;
     case SeedType::SEED_ZOMBIE_SCREEN_DOOR:         return 125;
     case SeedType::SEED_ZOMBONI:                    return 175;
     case SeedType::SEED_ZOMBIE_POGO:                return 200;
     case SeedType::SEED_ZOMBIE_DANCER:              return 350;
-    case SeedType::SEED_ZOMBIE_GARGANTUAR:          return 250;   // 2026-12-02 用户要求: 巨人僵尸卡所有 IZE 模式统一 250 阳光(原 200)
+    case SeedType::SEED_ZOMBIE_GARGANTUAR:          return gLawnApp->IsCustomIZombieLevel() ? 250 : 200;
     case SeedType::SEED_ZOMBIE_IMP:                 return 50;
     default:
     {
